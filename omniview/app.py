@@ -1,0 +1,890 @@
+"""主窗口：标签页容器 + 工具栏 + 内存/耗时状态栏。"""
+from __future__ import annotations
+
+import os
+import time
+
+from PySide6.QtCore import QSize, Qt, QThread, QTimer
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap
+from PySide6.QtWidgets import (QApplication, QColorDialog, QComboBox, QFileDialog,
+                               QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu,
+                               QMessageBox,
+                               QPushButton, QSizePolicy, QTabBar, QTabWidget, QToolBar,
+                               QToolButton, QVBoxLayout, QWidget)
+
+from .common import KIND_NAME, OPEN_FILTER, human_size, kind_of, mem_mb, unsupported_hint
+from .theme import QSS
+
+# 表格工具条：收紧内边距，保证 1200 px 宽也能放下两组按钮
+_SHEETBAR_QSS = ("QToolBar{border-bottom:1px solid #272c37;spacing:1px;}"
+                 "QToolBar QToolButton{padding:3px 5px;margin:0;}"
+                 "QToolBar QLabel{padding:0 3px 0 5px;}")
+
+
+def make_icon() -> QIcon:
+    pm = QPixmap(64, 64)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor("#4c8dff"))
+    p.setPen(Qt.NoPen)
+    p.drawRoundedRect(4, 4, 56, 56, 14, 14)
+    p.setPen(QColor("#ffffff"))
+    f = p.font()
+    f.setPointSize(30)
+    f.setBold(True)
+    p.setFont(f)
+    p.drawText(pm.rect(), Qt.AlignCenter, "O")
+    p.end()
+    return QIcon(pm)
+
+
+class _Preloader(QThread):
+    """后台把格式引擎的首次 import 成本吃掉（按需，不一次全上）。"""
+
+    def __init__(self, mods, parent=None):
+        super().__init__(parent)
+        self.mods = list(mods)
+
+    def run(self):
+        import importlib
+        for mod in self.mods:
+            try:
+                importlib.import_module(mod)
+            except Exception:
+                pass
+
+
+class Welcome(QWidget):
+    openRequested = None
+
+    def __init__(self, on_open):
+        super().__init__()
+        self._on_open = on_open
+        v = QVBoxLayout(self)
+        v.addStretch(1)
+        t = QLabel("OmniView")
+        t.setAlignment(Qt.AlignCenter)
+        t.setStyleSheet("font-size:30px;font-weight:600;color:#dfe4ec;")
+        s = QLabel("PDF · XLSX/CSV · DOCX · PPTX  —— 直接解析，不经过 Office 转换")
+        s.setAlignment(Qt.AlignCenter)
+        s.setStyleSheet("color:#8b93a3;font-size:13px;margin-top:4px;")
+        k = QLabel("把文件拖进来，或 Ctrl+O 打开　|　Ctrl+滚轮缩放　|　PageUp/PageDown 翻页")
+        k.setAlignment(Qt.AlignCenter)
+        k.setStyleSheet("color:#5d6472;font-size:12px;margin-top:14px;")
+        b = QPushButton("打开文件")
+        b.setFixedWidth(140)
+        b.setStyleSheet("padding:8px 0;font-size:13px;")
+        b.clicked.connect(self._on_open)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(b)
+        row.addStretch(1)
+        v.addWidget(t)
+        v.addWidget(s)
+        v.addSpacing(18)
+        v.addLayout(row)
+        v.addWidget(k)
+        v.addStretch(2)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("OmniView")
+        self.setWindowIcon(make_icon())
+        self.resize(1280, 820)
+        self.setAcceptDrops(True)
+        self.setStyleSheet(QSS)
+
+        self.tabs = QTabWidget()
+        self.tabs.setTabsClosable(True)
+        self.tabs.setMovable(True)
+        self.tabs.setDocumentMode(True)
+        self.tabs.tabCloseRequested.connect(self._close_tab)
+        self.tabs.currentChanged.connect(self._current_changed)
+        self.welcome = Welcome(self._pick_file)
+        self.tabs.addTab(self.welcome, "开始")
+        self.tabs.tabBar().setTabButton(0, QTabBar.RightSide, None)
+        self.setCentralWidget(self.tabs)
+
+        self._build_toolbar()
+        self._build_editbar()
+        self._build_sheetbar()
+        self._build_status()
+        self._mem_timer = QTimer(self)
+        self._mem_timer.setInterval(1000)
+        self._mem_timer.timeout.connect(self._update_mem)
+        self._mem_timer.start()
+        self._update_mem()
+
+        self._pending: list[str] = []
+        self._preloaded = False
+        self._pl = None
+        self._warm_pending: set[str] = set()
+        # 只预热最常用的 PDF 引擎（约 27 MB / 200 ms），其余按实际打开的格式再补
+        QTimer.singleShot(600, lambda: self._preload(("pymupdf",)))
+        # 如果用户停在起始页没动作，再悄悄把另外两个引擎补热（不抢首帧）
+        QTimer.singleShot(1200, lambda: self._preload(("docx", "pptx", "lxml.etree")))
+
+    def _preload(self, mods):
+        self._warm_pending |= set(mods)
+        if self._pl is not None and self._pl.isRunning():
+            return
+        todo = sorted(self._warm_pending)
+        self._warm_pending = set()
+        if not todo:
+            return
+        self._pl = _Preloader(todo, self)
+        self._pl.start()
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        if not self._preloaded:
+            self._preloaded = True
+
+    # ---------- 界面 ----------
+    def _build_toolbar(self):
+        tb = QToolBar("main")
+        tb.setMovable(False)
+        tb.setIconSize(QSize(16, 16))
+        tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.addToolBar(tb)
+
+        def act(text, slot, tip, key=None):
+            a = QAction(text, self)
+            a.setToolTip(tip)
+            if key:
+                a.setShortcut(QKeySequence(key))
+            a.triggered.connect(slot)
+            tb.addAction(a)
+            return a
+
+        act("新建", self._new_dialog, "新建空白文件或从模板创建 (Ctrl+N)", "Ctrl+N")
+        act("打开", self._pick_file, "打开文件 (Ctrl+O)", "Ctrl+O")
+        self.act_save = act("保存", self._save, "保存 (Ctrl+S)", "Ctrl+S")
+        act("另存为", self._save_as, "另存为新文件 (Ctrl+Shift+S)", "Ctrl+Shift+S")
+        self.act_edit = act("编辑", self._toggle_edit, "切换到编辑模式 / 回到排版视图")
+        self.act_edit.setVisible(False)
+        tb.addSeparator()
+        act("撤销", lambda: self._do("undo"), "撤销 (Ctrl+Z)", "Ctrl+Z")
+        act("重做", lambda: self._do("redo"), "重做 (Ctrl+Y)", "Ctrl+Y")
+        tb.addSeparator()
+        self.act_prev = act("◀", lambda: self._nav(-1), "上一页 (PageUp)")
+        self.page_box = QLineEdit()
+        self.page_box.setFixedWidth(52)
+        self.page_box.setAlignment(Qt.AlignCenter)
+        self.page_box.returnPressed.connect(self._goto_typed)
+        tb.addWidget(self.page_box)
+        self.page_total = QLabel("/ 0")
+        tb.addWidget(self.page_total)
+        self.act_next = act("▶", lambda: self._nav(1), "下一页 (PageDown)")
+        tb.addSeparator()
+        act("－", lambda: self._do("zoom_out"), "缩小 (Ctrl+-)", "Ctrl+-")
+        act("＋", lambda: self._do("zoom_in"), "放大 (Ctrl+=)", "Ctrl+=")
+        act("适应宽度", lambda: self._do("fit_width"), "适应宽度 (Ctrl+1)", "Ctrl+1")
+        act("100%", lambda: self._do("zoom_reset"), "实际大小 (Ctrl+0)", "Ctrl+0")
+        tb.addSeparator()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("搜索…")
+        self.search.setFixedWidth(180)
+        self.search.returnPressed.connect(self._do_search)
+        tb.addWidget(self.search)
+        self.btn_find = QToolButton()
+        self.btn_find.setText("查找")
+        self.btn_find.clicked.connect(self._do_search)
+        tb.addWidget(self.btn_find)
+
+        sp = QWidget()
+        sp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        tb.addWidget(sp)
+        self.mem_label = QLabel("内存 —")
+        self.mem_label.setObjectName("Badge")
+        tb.addWidget(self.mem_label)
+
+        # 快捷键（不放到工具栏里的）
+        sc = QAction(self)
+        sc.setShortcut(QKeySequence("Ctrl+W"))
+        sc.triggered.connect(lambda: self._close_tab(self.tabs.currentIndex()))
+        self.addAction(sc)
+        for k, d in (("PageUp", -1), ("PageDown", 1)):
+            a = QAction(self)
+            a.setShortcut(QKeySequence(k))
+            a.triggered.connect(lambda _=False, d=d: self._nav(d))
+            self.addAction(a)
+        a = QAction(self)
+        a.setShortcut(QKeySequence("Ctrl+F"))
+        a.triggered.connect(lambda: self.search.setFocus())
+        self.addAction(a)
+
+    def _build_editbar(self):
+        """编辑条：只在可编辑（演示文稿）时出现。"""
+        eb = QToolBar("edit")
+        eb.setMovable(False)
+        eb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        eb.setStyleSheet("QToolBar{border-bottom:1px solid #272c37;}")
+        self.addToolBarBreak()
+        self.addToolBar(eb)
+        self.editbar = eb
+
+        def btn(text, slot, tip, checkable=False, width=None):
+            w = QToolButton()
+            w.setText(text)
+            w.setToolTip(tip)
+            w.setCheckable(checkable)
+            if width:
+                w.setFixedWidth(width)
+            if checkable:
+                w.toggled.connect(slot)
+            else:
+                w.clicked.connect(slot)
+            eb.addWidget(w)
+            return w
+
+        def lab(t):
+            l = QLabel(t)
+            l.setStyleSheet("color:#8b93a3;padding:0 4px 0 8px;")
+            eb.addWidget(l)
+
+        lab("插入")
+        btn("文本框", lambda: self._do("insert_textbox"), "插入文本框")
+        btn("矩形", lambda: self._do_k("insert_shape", "rect"), "插入矩形")
+        btn("椭圆", lambda: self._do_k("insert_shape", "oval"), "插入椭圆")
+        btn("箭头", lambda: self._do_k("insert_shape", "arrow"), "插入箭头")
+        btn("直线", lambda: self._do_k("insert_shape", "line"), "插入直线")
+        btn("图片", self._insert_picture, "插入图片")
+        eb.addSeparator()
+
+        lab("幻灯片")
+        btn("新建页", lambda: self._do_k("add_slide", 6), "在当前文档的版式里新建一页")
+        btn("删除页", lambda: self._do("delete_slide"), "删除当前页")
+        btn("↑", lambda: self._do_k("move_slide", -1), "上移当前页", width=28)
+        btn("↓", lambda: self._do_k("move_slide", 1), "下移当前页", width=28)
+        eb.addSeparator()
+
+        lab("字号")
+        self.size_box = QComboBox()
+        self.size_box.setEditable(True)
+        self.size_box.setFixedWidth(62)
+        self.size_box.addItems([str(x) for x in
+                                (8, 9, 10, 10.5, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 60, 72, 96)])
+        self.size_box.activated.connect(self._size_changed)
+        self.size_box.lineEdit().returnPressed.connect(self._size_changed)
+        self.size_box.setCurrentText("")
+        eb.addWidget(self.size_box)
+        self.b_bold = btn("B", lambda v: self._apply_fmt(bold=v), "加粗", True, 26)
+        self.b_bold.setStyleSheet("font-weight:700;")
+        self.b_ital = btn("I", lambda v: self._apply_fmt(italic=v), "倾斜", True, 26)
+        self.b_under = btn("U", lambda v: self._apply_fmt(underline=v), "下划线", True, 26)
+        self.b_under.setStyleSheet("text-decoration:underline;")
+        btn("颜色", self._pick_color, "字体颜色")
+        eb.addSeparator()
+
+        lab("段落")
+        btn("左", lambda: self._apply_fmt(align=1), "左对齐")
+        btn("中", lambda: self._apply_fmt(align=2), "居中")
+        btn("右", lambda: self._apply_fmt(align=3), "右对齐")
+        eb.addSeparator()
+        btn("删除对象", lambda: self._do("delete_selected"), "删除选中对象 (Delete)")
+        btn("复制对象", lambda: self._do("paste_shape"), "复制一份选中对象 (Ctrl+D)")
+
+        sp = QWidget()
+        sp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        eb.addWidget(sp)
+        hint = QLabel("拖动移动 · 拖角缩放 · 双击改字 · Ctrl+Z 撤销")
+        hint.setStyleSheet("color:#5d6472;padding-right:10px;")
+        eb.addWidget(hint)
+
+        a = QAction(self)
+        a.setShortcut(QKeySequence("Ctrl+D"))
+        a.triggered.connect(lambda: self._do("paste_shape"))
+        self.addAction(a)
+        eb.setVisible(False)
+
+    def _do_k(self, name: str, arg):
+        v = self._viewer()
+        fn = getattr(v, name, None) if v is not None else None
+        if fn:
+            fn(arg)
+
+    def _insert_picture(self):
+        v = self._viewer()
+        if v is None or not hasattr(v, "insert_picture"):
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "插入图片", "", "图片 (*.png *.jpg *.jpeg *.bmp *.gif *.webp)")
+        if path:
+            v.insert_picture(path)
+
+    def _apply_fmt(self, **kw):
+        v = self._viewer()
+        if v is not None and hasattr(v, "canvas"):
+            v.canvas.fmt(**kw)
+
+    def _size_changed(self, *_a):
+        txt = self.size_box.currentText().strip()
+        try:
+            size = float(txt)
+        except ValueError:
+            return
+        self._apply_fmt(size=size)
+
+    def _pick_color(self):
+        from PySide6.QtGui import QColor
+        from pptx.dml.color import RGBColor
+        c = QColorDialog.getColor(QColor("#1f3a5f"), self, "字体颜色")
+        if c.isValid():
+            self._apply_fmt(color=RGBColor(c.red(), c.green(), c.blue()))
+
+    def _sync_fmt(self, _shape=None):
+        v = self._viewer()
+        if v is None or not hasattr(v, "canvas"):
+            return
+        f = v.canvas.current_fmt()
+        if f.get("size"):
+            self.size_box.setCurrentText(str(f["size"]).rstrip("0").rstrip("."))
+        for btn_w, key in ((self.b_bold, "bold"), (self.b_ital, "italic"),
+                           (self.b_under, "underline")):
+            btn_w.blockSignals(True)
+            btn_w.setChecked(bool(f.get(key)))
+            btn_w.blockSignals(False)
+
+    # ---------- 保存 ----------
+    def _save(self):
+        v = self._viewer()
+        if v is None or not hasattr(v, "save"):
+            return
+        QGuiApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            v.save()
+            self.st_info.setText("已保存")
+            self._set_modified(False)
+        except Exception as e:
+            QGuiApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "保存失败", str(e))
+            return
+        finally:
+            QGuiApplication.restoreOverrideCursor()
+
+    def _save_as(self):
+        v = self._viewer()
+        if v is None or not hasattr(v, "save"):
+            return
+        cur = getattr(v, "path", "")
+        ext = os.path.splitext(cur)[1] or ".bin"
+        path, _ = QFileDialog.getSaveFileName(self, "另存为",
+                                              cur or ("未命名" + ext), f"*{ext}")
+        if not path:
+            return
+        try:
+            v.save(path)
+            v.path = path
+            self._set_modified(False)
+            self.st_info.setText(f"已另存为 {os.path.basename(path)}")
+        except Exception as e:
+            QMessageBox.warning(self, "另存为失败", str(e))
+
+    def _set_modified(self, flag: bool):
+        i = self.tabs.currentIndex()
+        if i < 0:
+            return
+        name = self.tabs.tabText(i).rstrip(" *")
+        self.tabs.setTabText(i, (name + " *") if flag else name)
+        self.act_save.setEnabled(flag or True)
+
+    def _toggle_edit(self):
+        v = self._viewer()
+        if v is None or not hasattr(v, "toggle_edit"):
+            return
+        editing = v.toggle_edit()
+        self.act_edit.setText("完成" if editing else "编辑")
+        self.st_info.setText("编辑模式：改完按 Ctrl+S 保存" if editing else "已回到排版视图")
+        self._set_modified(bool(getattr(v, "modified_flag", False)))
+
+    def _build_sheetbar(self):
+        """表格编辑条：字体/对齐/数字/单元格/编辑，只在打开表格时出现。"""
+        sb = QToolBar("sheet")
+        sb.setMovable(False)
+        sb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        sb.setStyleSheet(_SHEETBAR_QSS)
+        self.addToolBarBreak()
+        self.addToolBar(sb)
+        self.sheetbar = sb
+
+        def btn(text, slot, tip, width=None, checkable=False):
+            w = QToolButton()
+            w.setText(text)
+            w.setToolTip(tip)
+            w.setCheckable(checkable)
+            if width:
+                w.setFixedWidth(width)
+            if checkable:
+                w.toggled.connect(slot)
+            else:
+                w.clicked.connect(slot)
+            sb.addWidget(w)
+            return w
+
+        def lab(t):
+            l = QLabel(t)
+            l.setStyleSheet("color:#8b93a3;padding:0 4px 0 8px;")
+            sb.addWidget(l)
+
+        lab("字体")
+        self.sheet_size = QComboBox()
+        self.sheet_size.setEditable(True)
+        self.sheet_size.setFixedWidth(56)
+        self.sheet_size.addItems([str(x) for x in (9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28)])
+        self.sheet_size.setCurrentText("")
+        self.sheet_size.activated.connect(self._sheet_size)
+        self.sheet_size.lineEdit().returnPressed.connect(self._sheet_size)
+        sb.addWidget(self.sheet_size)
+        self.sb_bold = btn("B", lambda v: self._sheet_font(bold=v), "加粗", 26, True)
+        self.sb_bold.setStyleSheet("font-weight:700;")
+        self.sb_ital = btn("I", lambda v: self._sheet_font(italic=v), "倾斜", 26, True)
+        self.sb_under = btn("U", lambda v: self._sheet_font(underline=v), "下划线", 26, True)
+        btn("字色", self._sheet_font_color, "字体颜色")
+        btn("填色", self._sheet_fill_color, "单元格填充色")
+
+        bd = QToolButton()
+        bd.setText("边框")
+        bd.setToolTip("单元格框线")
+        bd.setPopupMode(QToolButton.InstantPopup)
+        menu = QMenu(bd)
+        for txt, kind in (("全部框线", "all"), ("外框线", "outline"),
+                          ("下框线", "bottom"), ("粗外框线", "thick"),
+                          ("无框线", "none")):
+            act = menu.addAction(txt)
+            act.triggered.connect(lambda _=False, k=kind: self._sheet("set_border", k))
+        bd.setMenu(menu)
+        sb.addWidget(bd)
+        sb.addSeparator()
+
+        lab("对齐")
+        for label, args, tip in (("左", "left", "左对齐"), ("中", "center", "居中"),
+                                 ("右", "right", "右对齐")):
+            btn(label, lambda _=False, h=args: self._sheet("set_align", {"horizontal": h}), tip)
+        btn("换行", lambda: self._sheet("set_align", {"wrap": True}), "自动换行")
+        btn("合并", lambda: self._sheet("merge_selected"), "合并居中 / 取消合并")
+        sb.addSeparator()
+
+        lab("数字")
+        btn("常规", lambda: self._sheet("set_number", "general"), "常规格式")
+        btn("%", lambda: self._sheet("set_number", "percent"), "百分比", 30)
+        btn("千分", lambda: self._sheet("set_number", "thousand"), "千分位")
+        btn(".00", lambda: self._sheet("set_number", "dec_plus"), "增加小数位", 40)
+        btn(".0", lambda: self._sheet("set_number", "dec_minus"), "减少小数位", 34)
+        sb.addSeparator()
+
+        lab("样式")
+        ts = QToolButton()
+        ts.setText("表样式")
+        ts.setToolTip("给选区套一组表头+隔行底色的表样式")
+        ts.setPopupMode(QToolButton.InstantPopup)
+        m1 = QMenu(ts)
+        for txt, key in (("蓝色", "blue"), ("绿色", "green"), ("灰色", "gray"),
+                         ("橙色", "orange"), ("紫色", "purple")):
+            m1.addAction(txt).triggered.connect(
+                lambda _=False, k=key: self._sheet("apply_table_style", k))
+        ts.setMenu(m1)
+        sb.addWidget(ts)
+
+        cs = QToolButton()
+        cs.setText("格样式")
+        cs.setToolTip("标题 / 强调 / 好 / 差 / 计算 / 货币 / 百分比")
+        cs.setPopupMode(QToolButton.InstantPopup)
+        m2 = QMenu(cs)
+        for name in ("常规", "标题", "强调", "好", "差", "计算", "货币", "百分比"):
+            m2.addAction(name).triggered.connect(
+                lambda _=False, n=name: self._sheet("apply_cell_style", n))
+        cs.setMenu(m2)
+        sb.addWidget(cs)
+
+        cf = QToolButton()
+        cf.setText("条件格式")
+        cf.setToolTip("高亮满足条件的单元格（写入 xlsx，Excel 也认）")
+        cf.setPopupMode(QToolButton.InstantPopup)
+        m3 = QMenu(cf)
+        for txt, op, colr in (("大于…", "greaterThan", "FFC7CE"),
+                              ("小于…", "lessThan", "FFEB9C"),
+                              ("等于…", "equal", "C6EFCE"),
+                              ("包含文本…", "contains", "DDEBF7")):
+            m3.addAction(txt).triggered.connect(
+                lambda _=False, o=op, c=colr: self._sheet_cond(o, c))
+        m3.addSeparator()
+        m3.addAction("清除条件格式").triggered.connect(
+            lambda: self._sheet("clear_cond"))
+        cf.setMenu(m3)
+        sb.addWidget(cf)
+
+        btn("格式刷", lambda: self._sheet("pick_format"), "复制当前格格式，点目标格应用")
+
+        fz = QToolButton()
+        fz.setText("冻结")
+        fz.setToolTip("冻结窗格（滚动时保持表头/首列不动）")
+        fz.setPopupMode(QToolButton.InstantPopup)
+        m4 = QMenu(fz)
+        m4.addAction("冻结首行").triggered.connect(lambda: self._sheet("freeze", 1))
+        m4.addAction("冻结前两行").triggered.connect(lambda: self._sheet("freeze", 2))
+        m4.addSeparator()
+        m4.addAction("冻结到当前行").triggered.connect(
+            lambda: self._sheet("freeze_at_selection"))
+        m4.addAction("取消冻结").triggered.connect(lambda: self._sheet("freeze", 0))
+        fz.setMenu(m4)
+        sb.addWidget(fz)
+        sb.addSeparator()
+
+        # 第二排：单元格结构 + 编辑操作，避免窄窗口下按钮被挤出屏幕
+        sb2 = QToolBar("sheet2")
+        sb2.setMovable(False)
+        sb2.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        sb2.setStyleSheet(_SHEETBAR_QSS)
+        self.addToolBarBreak()
+        self.addToolBar(sb2)
+        self.sheetbar2 = sb2
+        sb = sb2
+
+        lab("单元格")
+        btn("插行", lambda: self._sheet("insert_rows", 1), "在当前行上方插入一行")
+        btn("删行", lambda: self._sheet("delete_rows", 1), "删除当前行")
+        btn("插列", lambda: self._sheet("insert_cols", 1), "在当前列左侧插入一列")
+        btn("删列", lambda: self._sheet("delete_cols", 1), "删除当前列")
+        btn("列宽", lambda: self._sheet("autofit_cols"), "按内容自适应列宽")
+        btn("行高", self._sheet_row_height, "设置当前行高（0 恢复默认）")
+        sb.addSeparator()
+
+        lab("编辑")
+        btn("求和", lambda: self._sheet("autosum"), "自动求和（选区下方写入 SUM）")
+        btn("填充", lambda: self._sheet("fill_down"), "把首格内容填充到选中区域")
+        btn("清除", lambda: self._sheet("clear_selected"), "清除选中内容")
+        btn("升序", lambda: self._sheet("sort_rows", True), "按当前列升序")
+        btn("降序", lambda: self._sheet("sort_rows", False), "按当前列降序")
+        btn("筛选", lambda: self._sheet("toggle_filter"), "在当前行为表头建立/取消自动筛选")
+        btn("按值筛选", self._sheet_filter_values, "勾选该列要显示的值")
+        btn("查找", self._focus_search, "查找单元格内容")
+        btn("替换", self._sheet_replace, "整表查找替换")
+
+        sp = QWidget()
+        sp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        sb.addWidget(sp)
+        hint = QLabel("双击改值 · 拖选可批量设格式")
+        hint.setStyleSheet("color:#5d6472;padding-right:10px;")
+        sb.addWidget(hint)
+        sb.setVisible(False)
+
+    def _sheet(self, name, *args):
+        v = self._viewer()
+        fn = getattr(v, name, None) if v is not None else None
+        if fn is None:
+            return
+        try:
+            fn(*args)
+        except Exception as e:
+            self.st_info.setText(f"操作失败：{e}")
+        self._sheet_sync()
+
+    def _sheet_font(self, **kw):
+        v = self._viewer()
+        if v is not None and hasattr(v, "apply_font"):
+            v.apply_font(**kw)
+            self._sheet_sync()
+
+    def _sheet_size(self, *_a):
+        txt = self.sheet_size.currentText().strip()
+        try:
+            size = float(txt)
+        except ValueError:
+            return
+        self._sheet_font(size=size)
+
+    def _sheet_font_color(self):
+        from PySide6.QtGui import QColor
+        c = QColorDialog.getColor(QColor("#c00000"), self, "字体颜色")
+        if c.isValid():
+            self._sheet_font(rgb="%02X%02X%02X" % (c.red(), c.green(), c.blue()))
+
+    def _sheet_fill_color(self):
+        from PySide6.QtGui import QColor
+        c = QColorDialog.getColor(QColor("#FFF2CC"), self, "填充颜色")
+        if c.isValid():
+            self._sheet("set_fill", "%02X%02X%02X" % (c.red(), c.green(), c.blue()))
+
+    def _sheet_cond(self, op, rgb):
+        from PySide6.QtWidgets import QInputDialog
+        v = self._viewer()
+        if v is None or not hasattr(v, "set_cond"):
+            return
+        title = {"greaterThan": "大于", "lessThan": "小于",
+                 "equal": "等于", "contains": "包含文本"}.get(op, "条件")
+        val, ok = QInputDialog.getText(self, "条件格式", f"{title}：")
+        if not ok or val == "":
+            return
+        v.set_cond(op, val, rgb)
+        self._sheet_sync()
+
+    def _sheet_filter_values(self):
+        from PySide6.QtWidgets import QInputDialog
+        v = self._viewer()
+        if v is None or not hasattr(v, "filter_by_header"):
+            return
+        if v.grid is None or not getattr(v.grid, "autofilter", None):
+            self.st_info.setText("先在表头行点「筛选」")
+            return
+        r, c = v._row_col()
+        vals = []
+        for i in range(r + 1, len(v.grid.rows)):
+            t = str(v.grid.value_of(i, c) if v.grid.value_of(i, c) is not None else "")
+            if t not in vals:
+                vals.append(t)
+        if not vals or len(vals) > 40:
+            self.st_info.setText("该列取值过多或为空，改用查找")
+            return
+        items = vals[:40]
+        pick, ok = QInputDialog.getItem(self, "按值筛选", "要显示的值（* 表示全部）：",
+                                        ["*"] + items, 0, False)
+        if not ok:
+            return
+        v.filter_by_header(c, None if pick == "*" else {pick})
+
+    def _sheet_replace(self):
+        from PySide6.QtWidgets import QInputDialog
+        v = self._viewer()
+        if v is None or not hasattr(v, "replace_all"):
+            return
+        old, ok = QInputDialog.getText(self, "替换", "查找内容：")
+        if not ok or not old:
+            return
+        new, ok = QInputDialog.getText(self, "替换", "替换为：")
+        if not ok:
+            return
+        n = v.replace_all(old, new)
+        self.st_info.setText(f"已替换 {n} 处")
+        self._sheet_sync()
+
+    def _sheet_row_height(self):
+        from PySide6.QtWidgets import QInputDialog
+        v = self._viewer()
+        if v is None or not hasattr(v, "set_row_height"):
+            return
+        cur = getattr(v, "grid", None)
+        dflt = 22
+        if cur is not None:
+            r = v.table.currentIndex().row()
+            dflt = int(cur.heights.get(r, 22))
+        val, ok = QInputDialog.getDouble(self, "行高", "行高（磅，0 恢复默认）：",
+                                         dflt, 0, 200, 0)
+        if ok:
+            v.set_row_height(None if val <= 0 else val)
+            self._sheet_sync()
+
+    def _sheet_sync(self):
+        v = self._viewer()
+        if v is None or not hasattr(v, "pool") or v.pool is None or v.grid is None:
+            for w in (self.sb_bold, self.sb_ital, self.sb_under):
+                w.blockSignals(True)
+                w.setChecked(False)
+                w.blockSignals(False)
+            return
+        cells = v._sel_cells()
+        if not cells:
+            return
+        xf = v.grid.xf_of(*cells[0])
+        for w, fn in ((self.sb_bold, v.pool.is_bold),):
+            w.blockSignals(True)
+            w.setChecked(bool(fn(xf)))
+            w.blockSignals(False)
+        # 字号框跟随当前格
+        try:
+            size = v.pool.font_size(v.pool.font_id_of(xf))
+            self.sheet_size.blockSignals(True)
+            self.sheet_size.setCurrentText(f"{size:g}" if size else "")
+            self.sheet_size.blockSignals(False)
+        except Exception:
+            pass
+
+    def _build_status(self):
+        sb = self.statusBar()
+        self.st_info = QLabel("就绪")
+        self.st_perf = QLabel("")
+        sb.addWidget(self.st_info, 1)
+        sb.addPermanentWidget(self.st_perf)
+        sb.setSizeGripEnabled(False)
+
+    # ---------- 打开 ----------
+    def _pick_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "打开文件", "", OPEN_FILTER)
+        if path:
+            self.open_path(path)
+
+    def _new_dialog(self):
+        from .newdialog import NewDialog
+        d = NewDialog(self)
+        if d.exec() and d.created:
+            self.open_path(d.created)
+
+    def open_path(self, path: str):
+        path = os.path.abspath(path)
+        kind = kind_of(path)
+        if kind is None:
+            hint = unsupported_hint(path)
+            QMessageBox.information(self, "暂不支持", hint or "这个格式还不支持。")
+            return
+        t0 = time.perf_counter()
+        QGuiApplication.setOverrideCursor(Qt.WaitCursor)
+        self.st_info.setText(f"正在打开 {os.path.basename(path)} …")
+        QApplication.processEvents()
+        try:
+            viewer = self._make_viewer(kind)
+            viewer.open(path)
+        except Exception as e:
+            QGuiApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "打不开", f"{os.path.basename(path)}\n\n{e}")
+            return
+        finally:
+            QGuiApplication.restoreOverrideCursor()
+        dt = (time.perf_counter() - t0) * 1000
+        name = os.path.basename(path)
+        idx = self.tabs.addTab(viewer, name)
+        self.tabs.setTabToolTip(idx, f"{path}\n{human_size(os.path.getsize(path))}")
+        viewer.pageChanged.connect(self._on_page_changed)
+        viewer.renderCost.connect(self._on_render_cost)
+        if hasattr(viewer, "modified"):
+            viewer.modified.connect(lambda: self._set_modified(True))
+        if hasattr(viewer, "selectionChanged"):
+            viewer.selectionChanged.connect(self._sync_fmt)
+        if hasattr(viewer, "message"):
+            viewer.message.connect(lambda m: self.st_info.setText(m))
+        self.tabs.setCurrentIndex(idx)
+        self.st_info.setText(
+            f"{KIND_NAME.get(kind, kind)} · {human_size(os.path.getsize(path))} · "
+            f"打开耗时 {dt:.0f} ms")
+        self._on_page_changed(viewer.current_page(), viewer.page_count())
+        self._update_mem()
+        # 用过哪种格式，就在后台把另外几种引擎补热，下一次打开免 import 等待
+        others = {"pdf": "pymupdf", "slide": "pptx", "doc": "docx",
+                  "sheet": "lxml.etree"}
+        others.pop(kind, None)
+        QTimer.singleShot(900, lambda: self._preload(tuple(others.values())))
+
+    def _make_viewer(self, kind: str):
+        if kind == "pdf":
+            from .pdfview import PdfView
+            return PdfView()
+        if kind == "sheet":
+            from .sheetview import SheetView
+            return SheetView()
+        if kind == "doc":
+            from .docview import DocView
+            return DocView()
+        from .slideview import SlideView
+        return SlideView()
+
+    def _close_tab(self, idx: int):
+        w = self.tabs.widget(idx)
+        if w is self.welcome:
+            return
+        if hasattr(w, "src") and getattr(w, "src", None) is not None:
+            try:
+                w.src.stop()
+            except Exception:
+                pass
+        self.tabs.removeTab(idx)
+        w.deleteLater()
+        if self.tabs.count() == 1:
+            self.page_total.setText("/ 0")
+            self.st_info.setText("就绪")
+
+    # ---------- 当前视图 ----------
+    def _viewer(self):
+        w = self.tabs.currentWidget()
+        return w if w is not self.welcome else None
+
+    def _current_changed(self, _i):
+        if not hasattr(self, "page_box"):
+            return
+        v = self._viewer()
+        if v is None:
+            self.page_box.setText("")
+            self.page_total.setText("/ 0")
+            self.search.clear()
+            return
+        self._on_page_changed(v.current_page(), v.page_count())
+        editable = bool(getattr(v, "can_edit", False)) and v.__class__.__name__ == "SlideView"
+        self.editbar.setVisible(editable)
+        is_sheet = getattr(v, "edit_kind", "") == "sheet"
+        self.sheetbar.setVisible(is_sheet)
+        self.sheetbar2.setVisible(is_sheet)
+        if is_sheet:
+            self._sheet_sync()
+        if editable:
+            self._sync_fmt()
+        else:
+            for w in (self.b_bold, self.b_ital, self.b_under):
+                w.blockSignals(True)
+                w.setChecked(False)
+                w.blockSignals(False)
+        self._set_modified(bool(getattr(v, "modified_flag", False)))
+        self.act_edit.setVisible(hasattr(v, "toggle_edit"))
+        self.act_edit.setText("完成" if getattr(v, "_editing", False) else "编辑")
+        has_pages = v.page_count() > 0
+        self.page_box.setEnabled(has_pages)
+        self.act_prev.setEnabled(has_pages)
+        self.act_next.setEnabled(has_pages)
+
+    def _on_page_changed(self, page: int, total: int):
+        self.page_box.setText(str(page) if total else "")
+        self.page_total.setText(f"/ {total:,}" if total else "/ —")
+
+    def _on_render_cost(self, ms: float):
+        self.st_perf.setText(f"单页渲染 {ms:.1f} ms")
+
+    def _do(self, name: str):
+        v = self._viewer()
+        if v is not None:
+            getattr(v, name, lambda: None)()
+
+    def _nav(self, d: int):
+        v = self._viewer()
+        if v is None or v.page_count() == 0:
+            return
+        v.goto_page(v.current_page() + d)
+
+    def _goto_typed(self):
+        v = self._viewer()
+        if v is None:
+            return
+        try:
+            n = int(self.page_box.text().strip())
+        except ValueError:
+            return
+        v.goto_page(n)
+
+    def _focus_search(self):
+        self.search.setFocus()
+        self.search.selectAll()
+
+    def _do_search(self):
+        v = self._viewer()
+        needle = self.search.text().strip()
+        if v is None or not needle:
+            return
+        self.st_info.setText(f"正在搜索「{needle}」…")
+        v.search(needle, lambda p, n: None,
+                 lambda total: self.st_info.setText(
+                     f"「{needle}」命中 {total} 处" if total else f"没有找到「{needle}」"))
+
+    def _update_mem(self):
+        cur, peak = mem_mb()
+        self.mem_label.setText(f"内存 {cur:.0f} MB")
+
+    # ---------- 拖放 ----------
+    def dragEnterEvent(self, ev):
+        if ev.mimeData().hasUrls():
+            ev.acceptProposedAction()
+
+    def dropEvent(self, ev):
+        for u in ev.mimeData().urls():
+            p = u.toLocalFile()
+            if p and os.path.isfile(p):
+                self.open_path(p)
+        ev.acceptProposedAction()

@@ -1,0 +1,13 @@
+# 虚拟环境与构建产物
+.venv/
+build/
+dist/
+*.spec
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+
+# 生成的性能样本（用 scripts/make_samples.py 本地生成）
+samples/data_100k.csv
+samples/data_20k.xlsx
