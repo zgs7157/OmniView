@@ -1,5 +1,8 @@
 # OmniView 1.3.2
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-3ce0c8.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2064bit-4a9eff.svg)](#)
+
 一个**直接解析、不经过 Office 转换**的本地查看器 + 轻量编辑器，外加一个能一键出成稿的模板库。
 PDF / XLSX·CSV / DOCX / PPTX 四类文件在同一个窗口里打开，能新建空白文件或从模板生成，
 演示文稿、表格、文档都能就地改、就地存。
@@ -204,3 +207,9 @@ D:\APP\OmniView
 - PPTX 编辑是「形状级」的：能改位置尺寸文字和插入常见形状，不能编辑母版/主题、动画、切换、图表数据。
 - DOCX 编辑是段落文本级的：改字丢不掉段落样式，但一段里原本的黑体/斜体等混排会被统一成首个 run 的样式。
 - PDF 仍是只读的（按页渲染，不提供注释与重排）。
+
+---
+
+## 许可证
+
+MIT License，见 [LICENSE](LICENSE)。可以商用、修改、再分发，保留版权声明即可。
