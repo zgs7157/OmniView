@@ -1,4 +1,4 @@
-# OmniView 1.4.0
+# OmniView 1.4.1
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-3ce0c8.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2064bit-4a9eff.svg)](#)
@@ -108,6 +108,14 @@ PDF / XLSX·CSV / DOCX / PPTX / 图片 / 代码·文本 六类文件在同一个
 
 选中文本 + 「编辑」的工具栏「撤销 / 重做」（Ctrl+Z / Ctrl+Y）同样可作用于代码视图。
 
+## 安装包与编程语言选择（1.4.1 新增）
+
+除了免安装的 `OmniView-1.4.1-win64.zip`，现在还有 Inno Setup 安装包 `OmniView-1.4.1-setup.exe`（默认装到 `D:\APP\OmniView`，不创建桌面/开始菜单快捷方式）。安装过程中多出三个页面：
+
+1. **编程语言支持**：选择「不安装编程语言（直接跳过）」→ 后面两页自动跳过，OmniView 以基础查看器运行，代码/文本按纯文本打开（仍可编辑）；选择「安装编程语言」→ 继续下一步。
+2. **选择编程语言**（语法着色语言支持）：列出 46 种语言（Python、C/C++、C#、Java、JS/TS、Go、Rust、PHP、Ruby、Lua、Swift、Kotlin…… 一直到 Make/CMake），可点「全选」「清空」，也可只勾选几个。安装后只对勾选的语言启用语法着色，未勾选的语言按纯文本打开。选择结果记录在 `languages\enabled.txt`。
+3. **语言运行环境（可选）**：Python 3.12、Node.js 22 LTS、JDK 17、Go 1.23，勾选后安装时联网静默安装到 `D:\APP` 下对应目录（优先用 winget，失败则直接下载官方安装包；日志写在 `runtime_install.log`），不勾选则跳过。
+
 ## 新建与模板库
 
 工具栏「新建」（Ctrl+N）：
@@ -193,6 +201,17 @@ D:\APP\OmniView
 - 代码视图的语法着色是轻量正则高亮，不涉及语义分析、自动补全与 LSP 跳转。
 
 ## 更新日志
+
+### 1.4.1
+
+新增：
+- 新增 Inno Setup 安装包 `OmniView-1.4.1-setup.exe`（默认安装到 D:\APP\OmniView，不创建任何快捷方式）
+- 安装时可选择「不安装编程语言（直接跳过）」，或进入「选择编程语言」页勾选要安装的语法着色语言（46 种，支持全选 / 清空 / 只选几个）
+- 安装时可选择安装编程语言运行环境：Python 3.12、Node.js 22 LTS、JDK 17、Go 1.23（联网静默安装到 D:\APP，支持全选 / 清空 / 任选）
+- 应用按 `languages\enabled.txt` 启用语言着色：未安装的语言以纯文本打开（仍可编辑）；绿色版 / 开发模式无此文件时默认全部启用
+- README 增加安装包说明
+
+修复了一些已知问题。
 
 ### 1.4.0
 

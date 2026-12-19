@@ -9,6 +9,7 @@ import codecs
 import json
 import os
 import re
+import sys
 import time
 
 from PySide6.QtCore import QRect, QRegularExpression, QSize, Qt, Signal
@@ -293,14 +294,68 @@ _NAME_LANG = {
 }
 
 
+# ---------------------------------------------------------------- 已安装的语言包
+# 安装器会在 <程序目录>\languages\enabled.txt 写入用户勾选的语言 id（每行一个）。
+# 文件不存在（绿色版 / 开发模式）或内容为 ALL 时表示全部启用；
+# 文件存在但为空（用户选择不安装编程语言）则代码文件一律按纯文本打开（仍可编辑）。
+_INSTALLED_LANGS: set[str] | None = None
+_INSTALLED_LOADED = False
+
+
+def _app_dir() -> str:
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def installed_languages() -> set[str] | None:
+    global _INSTALLED_LANGS, _INSTALLED_LOADED
+    if _INSTALLED_LOADED:
+        return _INSTALLED_LANGS
+    _INSTALLED_LOADED = True
+    if not getattr(sys, "frozen", False):
+        # 开发 / 源码模式不读取安装器的语言清单，默认全部启用
+        _INSTALLED_LANGS = None
+        return _INSTALLED_LANGS
+    p = os.path.join(_app_dir(), "languages", "enabled.txt")
+    try:
+        if os.path.isfile(p):
+            with open(p, "r", encoding="utf-8-sig") as fh:
+                raw = fh.read().strip()
+            if raw.upper() == "ALL":
+                _INSTALLED_LANGS = None
+            else:
+                _INSTALLED_LANGS = {x.strip().lower() for x in raw.replace(",", "\n").splitlines()
+                                    if x.strip()}
+    except OSError:
+        _INSTALLED_LANGS = None
+    return _INSTALLED_LANGS
+
+
+def language_available(lang: str | None) -> bool:
+    if not lang or lang == "plain":
+        return True
+    inst = installed_languages()
+    return inst is None or lang in inst
+
+
+def reload_installed_languages():
+    global _INSTALLED_LOADED
+    _INSTALLED_LOADED = False
+    return installed_languages()
+
+
 def lang_of(path: str) -> str | None:
     base = os.path.basename(path).lower()
+    lang = None
     if base in _NAME_LANG:
-        return _NAME_LANG[base]
-    ext = os.path.splitext(base)[1]
-    if ext in _EXT_LANG:
-        return _EXT_LANG[ext]
-    return None
+        lang = _NAME_LANG[base]
+    else:
+        ext = os.path.splitext(base)[1]
+        lang = _EXT_LANG.get(ext)
+    if not lang or not language_available(lang):
+        return None
+    return lang
 
 
 def _build_highlighter(doc, lang: str) -> QSyntaxHighlighter | None:
