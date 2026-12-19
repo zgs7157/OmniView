@@ -1,4 +1,4 @@
-# OmniView 1.4.2
+# OmniView 1.4.3
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-4a9eff.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2064bit-4a9eff.svg)](#)
@@ -121,6 +121,7 @@ PDF / XLSX·CSV / DOCX / PPTX / 图片 / 代码·文本 六类文件在同一个
 工具栏「新建」（Ctrl+N）：
 
 - **空白**：空白文档（A4 / 微软雅黑 10.5pt）、空白演示文稿（16:9）、空白表格、空白 PDF；
+- **代码（1.4.3 新增）**：Python、C、C++、C/C++ 头文件、Java、C#、JavaScript、TypeScript、CSS、JSON、YAML、XML、Go、Rust、Kotlin、PHP、Ruby、Shell、PowerShell、批处理、SQL 共 22 种代码模板，一键生成带文件头的起步文件，直接在语法着色代码视图里继续编辑；
 - **内置模板 14 套**，全部由代码现场生成，离线可用：
 
 | 类别 | 模板 |
@@ -201,6 +202,15 @@ D:\APP\OmniView
 - 代码视图的语法着色是轻量正则高亮，不涉及语义分析、自动补全与 LSP 跳转。
 
 ## 更新日志
+
+### 1.4.3
+
+新增：
+- 「新建 / 模板库」增加「代码」分类，内置 22 种代码模板（Python / C / C++ / 头文件 / Java / C# / JavaScript / TypeScript / CSS / JSON / YAML / XML / Go / Rust / Kotlin / PHP / Ruby / Shell / PowerShell / 批处理 / SQL），创建后直接进入语法着色代码视图编辑
+- 代码模板按语言给出默认文件名（main.py、main.cpp、index.php 等）
+
+修复了一些已知问题。
+
 
 ### 1.4.2
 

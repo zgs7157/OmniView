@@ -27,7 +27,71 @@ BLANKS = [
 GLYPH = {"doc": "W", "slide": "P", "sheet": "X", "pdf": "PDF"}
 
 
-def _icon(color: str, kind: str) -> QIcon:
+def _code_tpl(tid: str, name: str, desc: str, ext: str, stem: str, glyph: str, content: str) -> dict:
+    def build(path: str, _c: str = content) -> str:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(_c)
+        return path
+
+    return {"id": "code_" + tid, "kind": "code", "cat": "代码", "name": name, "desc": desc,
+            "color": "#2F6FED", "ext": ext, "stem": stem, "glyph": glyph, "build": build}
+
+
+CODE_TEMPLATES = [
+    _code_tpl("py", "Python 脚本", "可编辑 · 语法着色", ".py", "main", "PY",
+              '#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n"""新建 Python 脚本。"""\n\n\n'
+              'def main():\n    print("Hello, OmniView!")\n\n\n'
+              'if __name__ == "__main__":\n    main()\n'),
+    _code_tpl("c", "C 源文件", "标准 C · gcc/clang", ".c", "main", "C",
+              '#include <stdio.h>\n\nint main(void) {\n    printf("Hello, OmniView!\\n");\n    return 0;\n}\n'),
+    _code_tpl("cpp", "C++ 源文件", "标准 C++ · g++/MSVC", ".cpp", "main", "C++",
+              '#include <iostream>\n\nint main() {\n    std::cout << "Hello, OmniView!" << std::endl;\n    return 0;\n}\n'),
+    _code_tpl("h", "C/C++ 头文件", "头文件 · 含保护宏", ".h", "header", "H",
+              '#pragma once\n\n#ifdef __cplusplus\nextern "C" {\n#endif\n\n\n#ifdef __cplusplus\n}\n#endif\n'),
+    _code_tpl("hpp", "C++ 头文件", "C++ 头文件", ".hpp", "header", "H++",
+              '#pragma once\n\nnamespace app {\n\n}  // namespace app\n'),
+    _code_tpl("java", "Java 源文件", "类模板 · JDK", ".java", "Main", "JV",
+              'public class Main {\n    public static void main(String[] args) {\n'
+              '        System.out.println("Hello, OmniView!");\n    }\n}\n'),
+    _code_tpl("cs", "C# 源文件", ".NET 控制台程序", ".cs", "Program", "C#",
+              'using System;\n\nclass Program {\n    static void Main(string[] args) {\n'
+              '        Console.WriteLine("Hello, OmniView!");\n    }\n}\n'),
+    _code_tpl("js", "JavaScript 脚本", "Node / 浏览器", ".js", "main", "JS",
+              '// 新建 JavaScript 脚本\n\nfunction main() {\n  console.log("Hello, OmniView!");\n}\n\nmain();\n'),
+    _code_tpl("ts", "TypeScript 脚本", "类型注解", ".ts", "main", "TS",
+              '// 新建 TypeScript 脚本\n\nfunction main(): void {\n  console.log("Hello, OmniView!");\n}\n\nmain();\n'),
+    _code_tpl("css", "CSS 样式表", "样式表模板", ".css", "style", "CSS",
+              '/* 新建样式表 */\n\nbody {\n  margin: 0;\n  font-family: "Microsoft YaHei", sans-serif;\n}\n'),
+    _code_tpl("json", "JSON 文件", "UTF-8 空对象", ".json", "data", "{}",
+              '{\n  \n}\n'),
+    _code_tpl("yml", "YAML 配置", "YAML 模板", ".yml", "config", "YML",
+              '# 新建 YAML 配置\n\nname: example\nitems:\n  - one\n  - two\n'),
+    _code_tpl("xml", "XML 文件", "XML 骨架", ".xml", "data", "XML",
+              '<?xml version="1.0" encoding="UTF-8"?>\n<root>\n\n</root>\n'),
+    _code_tpl("go", "Go 源文件", "Go 程序", ".go", "main", "GO",
+              'package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Println("Hello, OmniView!")\n}\n'),
+    _code_tpl("rs", "Rust 源文件", "Rust 程序", ".rs", "main", "RS",
+              'fn main() {\n    println!("Hello, OmniView!");\n}\n'),
+    _code_tpl("kt", "Kotlin 源文件", "Kotlin 程序", ".kt", "Main", "KT",
+              'fun main() {\n    println("Hello, OmniView!")\n}\n'),
+    _code_tpl("php", "PHP 脚本", "PHP 模板", ".php", "index", "PHP",
+              '<?php\n\necho "Hello, OmniView!\\n";\n'),
+    _code_tpl("rb", "Ruby 脚本", "Ruby 程序", ".rb", "main", "RB",
+              '# 新建 Ruby 脚本\n\nputs "Hello, OmniView!"\n'),
+    _code_tpl("sh", "Shell 脚本", "Bash / sh", ".sh", "script", "SH",
+              '#!/usr/bin/env bash\nset -euo pipefail\n\necho "Hello, OmniView!"\n'),
+    _code_tpl("ps1", "PowerShell 脚本", "Windows PowerShell", ".ps1", "script", "PS1",
+              '# 新建 PowerShell 脚本\n\nWrite-Host "Hello, OmniView!"\n'),
+    _code_tpl("bat", "批处理脚本", "Windows CMD", ".bat", "script", "BAT",
+              '@echo off\nchcp 65001 >nul\necho Hello, OmniView!\npause\n'),
+    _code_tpl("sql", "SQL 脚本", "SQL 模板", ".sql", "query", "SQL",
+              '-- 新建 SQL 脚本\n\nSELECT 1 AS ok;\n'),
+]
+
+_CATS = ("全部", "空白", "代码", "文档", "演示", "表格", "PDF")
+
+
+def _icon(color: str, kind: str, glyph: str | None = None) -> QIcon:
     pm = QPixmap(112, 72)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
@@ -39,10 +103,11 @@ def _icon(color: str, kind: str) -> QIcon:
     p.drawRoundedRect(26, 12, 60, 48, 5, 5)
     p.setPen(QColor(color))
     f = QFont("Microsoft YaHei UI")
-    f.setPointSize(10 if kind != "pdf" else 8)
+    g = glyph if glyph else GLYPH.get(kind, "?")
+    f.setPointSize(10 if kind not in ("pdf", "code") else 8)
     f.setBold(True)
     p.setFont(f)
-    p.drawText(QRect(26, 12, 60, 48), Qt.AlignCenter, GLYPH.get(kind, "?"))
+    p.drawText(QRect(26, 12, 60, 48), Qt.AlignCenter, g)
     p.end()
     return QIcon(pm)
 
@@ -75,7 +140,7 @@ class NewDialog(QDialog):
         self.resize(980, 660)
         self.created: str | None = None
         self._last_dir = os.path.expanduser("~")
-        self._items = BLANKS + TEMPLATES
+        self._items = BLANKS + CODE_TEMPLATES + TEMPLATES
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -87,7 +152,7 @@ class NewDialog(QDialog):
         hl.setContentsMargins(14, 8, 14, 8)
         t = QLabel("新建")
         t.setStyleSheet("font-size:15px;font-weight:600;")
-        sub = QLabel("空白文件，或从内置模板一键生成成稿")
+        sub = QLabel("空白文件、代码模板，或从内置模板一键生成成稿")
         sub.setStyleSheet("color:#8b93a3;")
         hl.addWidget(t)
         hl.addSpacing(10)
@@ -101,11 +166,11 @@ class NewDialog(QDialog):
 
         self.cats = QListWidget()
         self.cats.setFixedWidth(120)
-        for c in ("全部", "空白", "文档", "演示", "表格", "PDF"):
+        for c in _CATS:
             it = QListWidgetItem(c)
             it.setSizeHint(QSize(100, 30))
             self.cats.addItem(it)
-        self.cats.setCurrentRow(max(0, ["全部", "空白", "文档", "演示", "表格", "PDF"].index(start_cat)))
+        self.cats.setCurrentRow(max(0, _CATS.index(start_cat) if start_cat in _CATS else 0))
         self.cats.currentItemChanged.connect(lambda *_: self._filter())
         body.addWidget(self.cats)
 
@@ -194,7 +259,7 @@ class NewDialog(QDialog):
         for tpl in self._items:
             if cat not in ("全部", tpl["cat"]):
                 continue
-            it = QListWidgetItem(_icon(tpl["color"], tpl["kind"]),
+            it = QListWidgetItem(_icon(tpl["color"], tpl["kind"], tpl.get("glyph")),
                                  f"{tpl['name']}\n{tpl['desc']}")
             it.setData(Qt.UserRole, tpl)
             it.setTextAlignment(Qt.AlignHCenter)
@@ -217,7 +282,7 @@ class NewDialog(QDialog):
             return
         tpl = it.data(Qt.UserRole)
         ext = tpl["ext"]
-        default = os.path.join(self._last_dir, tpl["name"] + ext)
+        default = os.path.join(self._last_dir, (tpl.get("stem") or tpl["name"]) + ext)
         path, _ = QFileDialog.getSaveFileName(self, "保存为", default,
                                               f"{ext.lstrip('.').upper()} (*{ext})")
         if not path:
