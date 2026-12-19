@@ -1,0 +1,6 @@
+name: OmniView
+version: 1.4.0
+features:
+  - pdf
+  - image
+  - text

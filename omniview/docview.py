@@ -5,9 +5,13 @@ import base64
 import html
 import io
 import os
+import posixpath
 import re
+import urllib.parse
+import zipfile
+import xml.etree.ElementTree as ET
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QFont, QTextCursor, QTextCharFormat, QColor, QTextDocument
 from PySide6.QtWidgets import QFrame, QTextEdit, QVBoxLayout, QWidget
 
@@ -96,10 +100,25 @@ class DocView(QWidget):
         self._blocks = []
         self._img_cache.clear()
         ext = os.path.splitext(path)[1].lower()
+        # HTML 里的相对路径图片按源文件目录解析；其它格式清掉基址
+        if ext in (".html", ".htm", ".xhtml"):
+            self.edit.document().setBaseUrl(
+                QUrl.fromLocalFile(os.path.dirname(os.path.abspath(path)) + os.sep))
+        else:
+            self.edit.document().setBaseUrl(QUrl())
         if ext in (".docx", ".docm"):
             self._blocks = self._parse_docx(path)
         elif ext in (".md", ".markdown"):
             self._blocks = self._parse_md(path)
+        elif ext in (".html", ".htm", ".xhtml"):
+            self._blocks = self._parse_html(path)
+        elif ext in (".odt", ".odp", ".odg", ".ods",
+                     ".fodt", ".fodp", ".fodg", ".fods"):
+            self._blocks = self._parse_odf(path)
+        elif ext == ".epub":
+            self._blocks = self._parse_epub(path)
+        elif ext == ".rtf":
+            self._blocks = self._parse_rtf(path)
         else:
             self._blocks = self._parse_text(path)
         self._load_chunk(first=True)
@@ -282,6 +301,535 @@ class DocView(QWidget):
         s = re.sub(r"`(.+?)`", r"<code>\1</code>", s)
         s = re.sub(r"\[(.+?)\]\((.+?)\)", r'<a href="\2">\1</a>', s)
         return s
+
+    # ---------- HTML ----------
+    def _parse_html(self, path: str) -> list[str]:
+        txt = self._read_text(path)
+        txt = re.sub(r"(?is)<script\b.*?</script\s*>", "", txt)
+        txt = re.sub(r"(?is)<style\b.*?</style\s*>", "", txt)
+        txt = re.sub(r"(?s)<!--.*?-->", "", txt)
+        m = re.search(r"(?is)<body[^>]*>(.*)</body\s*>", txt)
+        inner = m.group(1) if m else txt
+        inner = re.sub(r"(?is)<(script|iframe|object|embed)\b.*?</\1\s*>", "", inner)
+        if not inner.strip():
+            return ["<p>（空页面）</p>"]
+        return [inner]
+
+    # ---------- OpenDocument (odt/ods/odp/odg 及 flat .fo*) ----------
+    _ODF_NS = {
+        "office": "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
+        "text": "urn:oasis:names:tc:opendocument:xmlns:text:1.0",
+        "table": "urn:oasis:names:tc:opendocument:xmlns:table:1.0",
+        "draw": "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0",
+        "style": "urn:oasis:names:tc:opendocument:xmlns:style:1.0",
+        "fo": "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0",
+        "xlink": "http://www.w3.org/1999/xlink",
+        "svg": "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0",
+    }
+
+    @staticmethod
+    def _ln(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+    @staticmethod
+    def _ns_of(tag: str) -> str:
+        return tag[1:].split("}", 1)[0] if tag.startswith("{") else ""
+
+    def _odf_attrs(self, el, prefix: str, name: str):
+        return el.get("{%s}%s" % (self._ODF_NS[prefix], name))
+
+    def _odf_styles(self, root) -> dict:
+        """收集样式名 → (bold, italic, align)。"""
+        st = {}
+        for el in root.iter():
+            if self._ln(el.tag) != "style" or self._ns_of(el.tag) != self._ODF_NS["style"]:
+                continue
+            name = el.get("{%s}name" % self._ODF_NS["style"])
+            if not name:
+                continue
+            b = i = None
+            al = ""
+            for sub in el.iter():
+                t = self._ln(sub.tag)
+                if t == "text-properties":
+                    fw = sub.get("{%s}font-weight" % self._ODF_NS["fo"])
+                    fs = sub.get("{%s}font-style" % self._ODF_NS["fo"])
+                    if fw:
+                        b = fw == "bold"
+                    if fs:
+                        i = fs == "italic"
+                elif t == "paragraph-properties":
+                    ta = sub.get("{%s}text-align" % self._ODF_NS["fo"])
+                    if ta in ("center", "end", "right", "justify"):
+                        al = "text-align:center;" if ta == "center" else (
+                            "text-align:right;" if ta in ("end", "right") else "text-align:justify;")
+            st[name] = (b, i, al)
+        return st
+
+    def _odf_inline(self, el, styles: dict) -> str:
+        T = self._ODF_NS["text"]
+
+        def inner(e, bold=False, ital=False) -> str:
+            parts = []
+            if e.text:
+                parts.append(_esc(e.text))
+            for ch in e:
+                tag = self._ln(ch.tag)
+                ns = self._ns_of(ch.tag)
+                if ns == T and tag == "s":
+                    try:
+                        n = int(ch.get("{%s}c" % T) or 1)
+                    except ValueError:
+                        n = 1
+                    parts.append("&nbsp;" * max(1, min(n, 40)))
+                elif ns == T and tag == "tab":
+                    parts.append("&nbsp;" * 4)
+                elif ns == T and tag == "line-break":
+                    parts.append("<br>")
+                elif ns == T and tag == "a":
+                    href = ch.get("{%s}href" % self._ODF_NS["xlink"]) or ""
+                    txt = _esc("".join(ch.itertext()))
+                    if href:
+                        parts.append(f'<a href="{html.escape(href, quote=True)}">{txt}</a>')
+                    else:
+                        parts.append(txt)
+                elif ns == T and tag == "note":
+                    pass
+                else:
+                    b2, i2 = bold, ital
+                    sn = ch.get("{%s}style-name" % T) if ns == T else None
+                    if sn and sn in styles:
+                        sb, si, _a = styles[sn]
+                        if sb is True:
+                            b2 = True
+                        if si is True:
+                            i2 = True
+                    sub = inner(ch, b2, i2)
+                    css = []
+                    if b2 and not bold:
+                        css.append("font-weight:bold")
+                    if i2 and not ital:
+                        css.append("font-style:italic")
+                    if css:
+                        sub = f'<span style="{";".join(css)}">{sub}</span>'
+                    parts.append(sub)
+                if ch.tail:
+                    parts.append(_esc(ch.tail))
+            return "".join(parts)
+
+        return inner(el)
+
+    def _odf_para(self, el, styles: dict, prefix: str = "", lvl: int = 0) -> str:
+        txt = self._odf_inline(el, styles)
+        if not txt.strip():
+            return ""
+        sn = el.get("{%s}style-name" % self._ODF_NS["text"])
+        align = styles.get(sn, (None, None, ""))[2] if sn else ""
+        if lvl:
+            lv = max(1, min(6, lvl))
+            return f'<h{lv} style="{align}">{txt}</h{lv}>'
+        return f'<p style="{align}">{prefix}{txt}</p>'
+
+    def _odf_table(self, tbl, styles: dict) -> str:
+        TB = self._ODF_NS["table"]
+        OFF = self._ODF_NS["office"]
+        rows = []
+        for tr in tbl:
+            if self._ln(tr.tag) != "table-row" or self._ns_of(tr.tag) != TB:
+                continue
+            cells = []
+            all_empty = True
+            for tc in tr:
+                tag = self._ln(tc.tag)
+                if tag not in ("table-cell", "covered-table-cell"):
+                    continue
+                try:
+                    rep = int(tc.get("{%s}number-columns-repeated" % TB) or 1)
+                except ValueError:
+                    rep = 1
+                parts = []
+                for ch in tc:
+                    ct = self._ln(ch.tag)
+                    if ct in ("p", "h") and self._ns_of(ch.tag) == self._ODF_NS["text"]:
+                        s = self._odf_inline(ch, styles)
+                        if s.strip():
+                            parts.append(s)
+                if not parts:
+                    v = tc.get("{%s}value" % OFF)
+                    if v is None:
+                        v = tc.get("{%s}date-value" % OFF) or tc.get("{%s}string-value" % OFF)
+                    if v is not None:
+                        parts.append(_esc(str(v)))
+                    elif tc.text and tc.text.strip():
+                        parts.append(_esc(tc.text.strip()))
+                cell_html = "<br>".join(parts) or "&nbsp;"
+                if parts:
+                    all_empty = False
+                try:
+                    span = int(tc.get("{%s}number-columns-spanned" % TB) or 1)
+                except ValueError:
+                    span = 1
+                attr = f' colspan="{span}"' if span > 1 else ""
+                n = min(rep, 64)
+                for _ in range(n):
+                    cells.append(f"<td{attr}>{cell_html}</td>")
+            if all_empty:
+                # 尾部空行（ODS 常用 repeats 占位）最多保留一行
+                rows.append("<tr><td>&nbsp;</td></tr>")
+                continue
+            while cells and cells[-1].endswith(">&nbsp;</td>"):
+                cells.pop()
+            try:
+                rrep = int(tr.get("{%s}number-rows-repeated" % TB) or 1)
+            except ValueError:
+                rrep = 1
+            row_html = "<tr>" + "".join(cells) + "</tr>"
+            for _ in range(min(rrep, 200)):
+                rows.append(row_html)
+        # 连续空行折叠成一行
+        out_rows, prev_empty = [], False
+        for r in rows:
+            empty = ">&nbsp;</td>" in r
+            if empty and prev_empty:
+                continue
+            out_rows.append(r)
+            prev_empty = empty
+        return "<table>" + "".join(out_rows) + "</table>"
+
+    def _parse_odf(self, path: str) -> list[str]:
+        ext = os.path.splitext(path)[1].lower()
+        try:
+            if ext.startswith(".fo"):
+                with open(path, "rb") as fh:
+                    root = ET.fromstring(fh.read())
+            else:
+                with zipfile.ZipFile(path) as z:
+                    data = z.read("content.xml")
+                root = ET.fromstring(data)
+        except Exception as e:
+            raise ValueError(f"OpenDocument 解析失败：{e}")
+        styles = self._odf_styles(root)
+        body = None
+        for el in root.iter():
+            if self._ln(el.tag) == "body" and self._ns_of(el.tag) == self._ODF_NS["office"]:
+                body = el
+                break
+        if body is None:
+            return ["<p>（空文档）</p>"]
+        self._odf_pg = 0
+        out: list[str] = []
+        T = self._ODF_NS["text"]
+        TB = self._ODF_NS["table"]
+        DR = self._ODF_NS["draw"]
+        OFF = self._ODF_NS["office"]
+        self._odf_blocks(body, styles, out, 0)
+        if not out:
+            return ["<p>（空文档）</p>"]
+        return out
+
+    def _odf_blocks(self, el, styles: dict, out: list, depth: int):
+        T = self._ODF_NS["text"]
+        TB = self._ODF_NS["table"]
+        DR = self._ODF_NS["draw"]
+        OFF = self._ODF_NS["office"]
+        for ch in el:
+            tag = self._ln(ch.tag)
+            ns = self._ns_of(ch.tag)
+            if ns == OFF and tag in ("text", "spreadsheet", "presentation", "drawing"):
+                self._odf_blocks(ch, styles, out, depth)
+            elif ns == OFF and tag in ("annotation", "forms", "settings"):
+                pass
+            elif ns == T and tag == "h":
+                try:
+                    lvl = int(self._odf_attrs(ch, "text", "outline-level") or 1)
+                except ValueError:
+                    lvl = 1
+                s = self._odf_para(ch, styles, lvl=lvl)
+                if s:
+                    out.append(s)
+            elif ns == T and tag == "p":
+                s = self._odf_para(ch, styles)
+                if s:
+                    out.append(s)
+                elif depth == 0:
+                    out.append("<p>&nbsp;</p>")
+            elif ns == T and tag == "list":
+                self._odf_list(ch, styles, out, depth + 1)
+            elif ns == TB and tag == "table":
+                name = self._odf_attrs(ch, "table", "name") or ""
+                if name:
+                    out.append(f"<p><b>{_esc(name)}</b></p>")
+                out.append(self._odf_table(ch, styles))
+            elif ns == T and tag in ("section", "list-item"):
+                self._odf_blocks(ch, styles, out, depth)
+            elif ns == DR and tag == "page":
+                self._odf_page(ch, styles, out)
+            elif ns == DR and tag == "frame":
+                for box in ch:
+                    if self._ln(box.tag) == "text-box":
+                        self._odf_blocks(box, styles, out, depth)
+
+    def _odf_list(self, el, styles: dict, out: list, depth: int):
+        for item in el:
+            if self._ln(item.tag) != "list-item" or self._ns_of(item.tag) != self._ODF_NS["text"]:
+                continue
+            for ch in item:
+                tag = self._ln(ch.tag)
+                if tag == "list":
+                    self._odf_list(ch, styles, out, depth + 1)
+                elif self._ns_of(ch.tag) == self._ODF_NS["text"]:
+                    s = self._odf_para(ch, styles, prefix="&nbsp;" * (depth * 2 - 2) + "• ")
+                    if s:
+                        out.append(s)
+
+    def _odf_page(self, page, styles: dict, out: list):
+        """ODP / ODG 页：整页文字按顺序抽成段落。"""
+        T = self._ODF_NS["text"]
+        DR = self._ODF_NS["draw"]
+        self._odf_pg = getattr(self, "_odf_pg", 0) + 1
+        if self._odf_pg > 1:
+            out.append("<hr>")
+        name = page.get("{%s}name" % DR) or ""
+        out.append(f'<p style="color:#7a8496"><i>— 第 {self._odf_pg} 页'
+                   + (f" · {_esc(name)}" if name else "") + " —</i></p>")
+        for el in page.iter():
+            if el is page:
+                continue
+            tag = self._ln(el.tag)
+            ns = self._ns_of(el.tag)
+            if ns == T and tag == "p":
+                s = self._odf_para(el, styles)
+                if s:
+                    out.append(s)
+            elif ns == T and tag == "h":
+                try:
+                    lvl = int(self._odf_attrs(el, "text", "outline-level") or 1)
+                except ValueError:
+                    lvl = 1
+                s = self._odf_para(el, styles, lvl=lvl)
+                if s:
+                    out.append(s)
+            elif ns == DR and tag == "frame":
+                name = el.get("{%s}name" % DR) or ""
+                if name and not any(True for _ in el.iter() if self._ln(_.tag) in ("p", "h")):
+                    out.append(f'<p style="color:#7a8496">〔{_esc(name)}〕</p>')
+
+    # ---------- EPUB ----------
+    def _parse_epub(self, path: str) -> list[str]:
+        blocks: list[str] = []
+        try:
+            z = zipfile.ZipFile(path)
+        except Exception as e:
+            raise ValueError(f"EPUB 解析失败：{e}")
+        try:
+            cont = z.read("META-INF/container.xml").decode("utf-8", "replace")
+            m = re.search(r'full-path="([^"]+)"', cont)
+            if not m:
+                raise ValueError("缺少 container.xml 根文件")
+            opf_path = m.group(1)
+            opf = ET.fromstring(z.read(opf_path))
+            manifest = {}
+            spine = []
+            for el in opf.iter():
+                t = self._ln(el.tag)
+                if t == "item":
+                    mid, href = el.get("id"), el.get("href")
+                    if mid and href:
+                        manifest[mid] = href
+                elif t == "itemref":
+                    idref = el.get("idref")
+                    if idref:
+                        spine.append(idref)
+            base = posixpath.dirname(opf_path)
+            for idref in spine[:600]:
+                href = manifest.get(idref)
+                if not href:
+                    continue
+                member = posixpath.normpath(
+                    posixpath.join(base, urllib.parse.unquote(href.split("#")[0])))
+                try:
+                    raw = z.read(member)
+                except KeyError:
+                    continue
+                txt = raw.decode("utf-8", "replace")
+                txt = re.sub(r"(?is)<script\b.*?</script\s*>|<style\b.*?</style\s*>|<\?xml[^>]*\?>|<!DOCTYPE[^>]*>", "", txt)
+                mb = re.search(r"(?is)<body[^>]*>(.*)</body\s*>", txt)
+                inner = mb.group(1) if mb else txt
+                inner = re.sub(r"(?is)<img\b[^>]*>", "〔图〕", inner)
+                inner = re.sub(r"(?is)<(svg|math)\b.*?</\1\s*>", "", inner)
+                if inner.strip():
+                    blocks.append(inner)
+        finally:
+            z.close()
+        return blocks or ["<p>（空电子书）</p>"]
+
+    # ---------- RTF ----------
+    _RTF_SKIP = {
+        "fonttbl", "colortbl", "stylesheet", "info", "pict", "object",
+        "header", "footer", "headerl", "headerr", "footerl", "footerr",
+        "listtable", "listoverridetable", "revtbl", "filetbl", "gener",
+        "xmlnstbl", "themedata", "colorschememapping", "latentstyles",
+        "datastore", "mmathPr", "fldinst", "panose", "fchars", "lchars",
+        "pgdsctbl", "rsidtbl", "operator", "author", "title", "subject",
+        "keywords", "comment", "doccomm", "company", "category", "manager",
+        "creationdate", "revisiontime", "lastprinted", "printim", "buptim",
+        "bkmkstart", "bkmkend", "shppict", "nonshppict", "sp",
+    }
+
+    @classmethod
+    def _rtf_to_text(cls, data: bytes) -> str:
+        s = data.decode("latin-1")
+        m = re.search(r"\\ansicpg(\d+)", s[:4000])
+        cp = "cp1252"
+        if m:
+            cp = {936: "gb18030", 950: "big5", 932: "cp932", 949: "cp949",
+                  1250: "cp1250", 1251: "cp1251", 1253: "cp1253", 1254: "cp1254",
+                  1255: "cp1255", 1256: "cp1256", 1257: "cp1257", 1258: "cp1258",
+                  874: "cp874", 65001: "utf-8"}.get(int(m.group(1)), "cp1252")
+        out: list[str] = []
+        buf = bytearray()
+        stack = [False]
+        uc = 1
+        skip_chars = 0
+        i, n = 0, len(s)
+
+        def flush():
+            if buf:
+                out.append(buf.decode(cp, "replace"))
+                buf.clear()
+
+        while i < n:
+            ch = s[i]
+            if ch == "{":
+                stack.append(stack[-1])
+                i += 1
+                continue
+            if ch == "}":
+                if len(stack) > 1:
+                    stack.pop()
+                i += 1
+                continue
+            skipping = stack[-1]
+            if ch == "\\":
+                i += 1
+                if i >= n:
+                    break
+                c = s[i]
+                if c == "'":
+                    hx = s[i + 1:i + 3]
+                    i += 3
+                    if not skipping and len(hx) == 2:
+                        try:
+                            buf.append(int(hx, 16))
+                        except ValueError:
+                            pass
+                    continue
+                if c in "\\{}":
+                    if not skipping:
+                        flush()
+                        out.append(c)
+                    i += 1
+                    continue
+                if c == "*":
+                    stack[-1] = True
+                    i += 1
+                    continue
+                if c == "~":
+                    if not skipping:
+                        flush()
+                        out.append(" ")
+                    i += 1
+                    continue
+                if c in ":_":
+                    i += 1
+                    continue
+                if c == "\n":
+                    if not skipping:
+                        flush()
+                        out.append("\n")
+                    i += 1
+                    continue
+                j = i
+                while j < n and s[j].isalpha():
+                    j += 1
+                if j == i:
+                    i += 1
+                    continue
+                word = s[i:j]
+                k = j
+                if k < n and (s[k] == "-" or s[k].isdigit()):
+                    k += 1
+                    while k < n and s[k].isdigit():
+                        k += 1
+                try:
+                    param = int(s[j:k]) if k > j else None
+                except ValueError:
+                    param = None
+                i = k
+                if i < n and s[i] == " ":
+                    i += 1
+                if word in cls._RTF_SKIP:
+                    stack[-1] = True
+                    continue
+                if skipping:
+                    continue
+                lw = word.lower()
+                if lw in ("par", "line", "sect", "row"):
+                    flush()
+                    out.append("\n")
+                elif lw == "tab":
+                    flush()
+                    out.append("\t")
+                elif lw == "uc":
+                    uc = param if param is not None else 1
+                elif lw == "u":
+                    if param is not None:
+                        flush()
+                        code = param if param >= 0 else param + 65536
+                        out.append(chr(code))
+                        skip_chars = uc
+                elif lw == "emdash":
+                    flush()
+                    out.append("—")
+                elif lw == "endash":
+                    flush()
+                    out.append("–")
+                elif lw == "bullet":
+                    flush()
+                    out.append("•")
+                elif lw == "lquote":
+                    flush()
+                    out.append("‘")
+                elif lw == "rquote":
+                    flush()
+                    out.append("’")
+                elif lw == "ldblquote":
+                    flush()
+                    out.append("“")
+                elif lw == "rdblquote":
+                    flush()
+                    out.append("”")
+                continue
+            i += 1
+            if skipping:
+                continue
+            if skip_chars > 0:
+                skip_chars -= 1
+                continue
+            if ch in "\r\n":
+                continue
+            flush()
+            out.append(ch)
+        flush()
+        return "".join(out)
+
+    def _parse_rtf(self, path: str) -> list[str]:
+        with open(path, "rb") as fh:
+            txt = self._rtf_to_text(fh.read())
+        out = []
+        for line in txt.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+            out.append(f"<p>{_esc(line)}</p>" if line.strip() else "<p>&nbsp;</p>")
+        return out or ["<p>（空文档）</p>"]
 
     # ---------- 分段灌入 ----------
     def _load_chunk(self, first: bool = False):

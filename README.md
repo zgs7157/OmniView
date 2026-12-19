@@ -1,10 +1,10 @@
-# OmniView 1.3.2
+# OmniView 1.4.0
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-3ce0c8.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2064bit-4a9eff.svg)](#)
 
 一个**直接解析、不经过 Office 转换**的本地查看器 + 轻量编辑器，外加一个能一键出成稿的模板库。
-PDF / XLSX·CSV / DOCX / PPTX 四类文件在同一个窗口里打开，能新建空白文件或从模板生成，
+PDF / XLSX·CSV / DOCX / PPTX / 图片 / 代码·文本 六类文件在同一个窗口里打开，能新建空白文件或从模板生成，
 演示文稿、表格、文档都能就地改、就地存。
 
 设计目标只有三条：**打开即出画面**、**内存不随文件变大而膨胀**、**轻到能改**。
@@ -91,6 +91,23 @@ PDF / XLSX·CSV / DOCX / PPTX 四类文件在同一个窗口里打开，能新�
 
 网站来源仍然是「正规站优先」：微软 Create、Microsoft 365 模板中心、LibreOffice 模板库、Vertex42。
 
+## 代码 / 文本编辑（1.4 新增）
+
+`.py` `.cpp` `.cs` `.java` `.js` `.ts` `.go` `.rs` `.php` `.lua` `.sql` `.sh` `.ps1` `.bat` `.json` `.xml` `.yaml` `.toml` `.md` `.log` `.diff` 等 150+ 种文本 / 代码 / 配置 / 子字幕 / 无扩展名文件（`Makefile`、`Dockerfile`、`CMakeLists.txt`、`.env` 等）统一走代码视图：等宽字体 + 行号 + 语法着色。
+
+| 功能 | 说明 |
+| --- | --- |
+| 语法着色 | 50+ 种语言（Python/C/C++/C#/Java/Kotlin/Go/Rust/Ruby/PHP/Lua/Swift/Dart/SQL/Shell/PowerShell/Batch/汇编/Zig/Nim/Julia/Haskell/ML/Erlang/Elixir/Clojure/F#/VB/Solidity/Proto/GraphQL/TeX/Make/CSS/SCSS）；JSON/XML/HTML/CSS/Markdown 单独高亮。块注释、三引号字符串支持跨行 |
+| 编辑模式 | 点「编辑」进入，可自由输入；Ctrl+S 保存回原文件，Ctrl+Shift+S 另存为 |
+| 编辑增强 | 回车自动缩进（行尾 `:` / `{` 多缩进一级）、Tab 缩进 / 选中多行整块缩进、Shift+Tab 反缩进、Ctrl+/ 切换行注释、复制当前行、删除当前行、上移/下移当前行 |
+| 查找替换 | 工具栏「搜索」高亮全部命中的同时跳转；代码工具条可单个替换与全部替换 |
+| 跳转 | 「行号」输入回车或 Ctrl+G 定位到指定行 |
+| 编码 / 换行保持 | 打开时自动识别 UTF-8 / UTF-8 BOM / UTF-16 / GB18030，保存时沿用原编码与原换行符（CRLF / LF / CR）；若新写入的字符超出原编码范围则退回 UTF-8 |
+| 换行 / 缩放 | 自动换行可开关；Ctrl+= / Ctrl+- / Ctrl+0 调字号 |
+| 大文件 | 超过 4 MB 只读前 4 MB（避免把大日志整份拉进内存），此时为只读查看 |
+
+选中文本 + 「编辑」的工具栏「撤销 / 重做」（Ctrl+Z / Ctrl+Y）同样可作用于代码视图。
+
 ## 新建与模板库
 
 工具栏「新建」（Ctrl+N）：
@@ -131,6 +148,10 @@ PDF / XLSX·CSV / DOCX / PPTX 四类文件在同一个窗口里打开，能新�
 | Ctrl+0 | 100% |
 | PageUp / PageDown | 上一页 / 下一页 |
 | Ctrl+F | 定位到搜索框 |
+| Ctrl+G | 跳转到指定行（代码/文本） |
+| Ctrl+/ | 切换行注释（代码/文本） |
+| Tab / Shift+Tab | 缩进 / 反缩进选中行（代码/文本） |
+| Ctrl+= / Ctrl+- / Ctrl+0 | 放大 / 缩小 / 恢复字号（代码/文本） |
 
 工具栏右侧实时显示**当前进程内存**，状态栏右下角显示**单页渲染耗时**，方便自己核对性能。
 
@@ -144,6 +165,8 @@ D:\APP\OmniView
 │  ├─ sheetview.py    CSV/XLSX 数据源与虚拟表格
 │  ├─ xlsxlight.py    XLSX 读取器（mmap + 行偏移索引）
 │  ├─ docview.py      DOCX/文本/Markdown 分段渲染
+│  ├─ textview.py     代码/文本视图（语法着色、行号、编辑、查找替换）
+│  ├─ imageview.py    图片视图（缩放/旋转/自适应）
 │  ├─ slideview.py    PPTX 视图
 │  ├─ pptx_render.py  PPTX 形状树 → QPainter
 │  ├─ newdoc.py       空白文件生成 + 最小 XLSX 写出器
@@ -166,8 +189,24 @@ D:\APP\OmniView
 - XLSX 已还原粗体、填充色、字色、水平对齐、数字格式、边框、合并单元格与列宽；条件格式、数据验证、透视表仍按原样保留但不渲染。无缓存值的公式显示为公式原文。
 - 表格的结构编辑（插删行列、排序、合并）要求工作表是常规密集存储；稀疏行的工作表会提示不支持，只做单元格级修改。合并与排序后公式不主动重算，交给 Excel/WPS 打开时计算。
 - CSV 不支持字体/填充/边框这类样式操作（格式无处可存），会提示「另存为 xlsx 后再设」。
+- 超过 4 MB 的代码 / 文本 / 日志文件只读前 4 MB 展示（只读），不做语法着色超过 80 万字符的文件。
+- 代码视图的语法着色是轻量正则高亮，不涉及语义分析、自动补全与 LSP 跳转。
 
 ## 更新日志
+
+### 1.4.0
+
+新增：
+- 代码 / 文本视图全面升级为可编辑：点「编辑」进入，Ctrl+S 保存回原文件，Ctrl+Shift+S 另存为
+- 语法着色：Python、C/C++、C#、Java、Kotlin、Go、Rust、Ruby、PHP、Lua、Swift、Dart、R、SQL、Shell、PowerShell、Batch、汇编、Zig、Nim、Julia、Haskell、OCaml、Erlang、Elixir、Clojure、F#、VB、Solidity、Proto、GraphQL、TeX、Make、CSS/SCSS 等 50+ 语言；JSON/XML/HTML/Markdown 单独高亮，块注释与三引号字符串跨行生效
+- 代码工具条：语言与编码显示、切换行注释（Ctrl+/）、缩进/反缩进（Tab / Shift+Tab）、复制行、删除行、上移/下移行、跳转到行（Ctrl+G）、自动换行开关、单个替换与全部替换
+- 编辑增强：回车自动缩进、Tab 选中整块缩进、撤销/重做
+- 保存保持原文件编码（UTF-8 / UTF-8 BOM / UTF-16 / GB18030）与原换行符（CRLF / LF / CR）
+- 兼容格式大幅扩充：新增大量编程语言、配置、脚本、构建、字幕、日志、富文本文本等 150+ 扩展名，以及 Makefile / Dockerfile / CMakeLists.txt / .env / .gitignore 等无扩展名文件
+- 打开文件对话框过滤器重新分组：所有支持的文件 / PDF / 表格 / 文档 / 演示文稿 / 图片 / 代码·文本 / 所有文件
+- 状态栏与类型名称：文本类别显示为「代码 / 文本」
+
+修复了一些已知问题。
 
 ### 1.3.2
 

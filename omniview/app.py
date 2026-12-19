@@ -66,7 +66,7 @@ class Welcome(QWidget):
         t = QLabel("OmniView")
         t.setAlignment(Qt.AlignCenter)
         t.setStyleSheet("font-size:30px;font-weight:600;color:#dfe4ec;")
-        s = QLabel("PDF · XLSX/CSV · DOCX · PPTX  —— 直接解析，不经过 Office 转换")
+        s = QLabel("PDF · 图片 · XLSX/CSV · DOCX · PPTX · HTML/ODT/EPUB · 代码/日志  —— 直接解析，不经过 Office 转换")
         s.setAlignment(Qt.AlignCenter)
         s.setStyleSheet("color:#8b93a3;font-size:13px;margin-top:4px;")
         k = QLabel("把文件拖进来，或 Ctrl+O 打开　|　Ctrl+滚轮缩放　|　PageUp/PageDown 翻页")
@@ -111,6 +111,7 @@ class MainWindow(QMainWindow):
         self._build_toolbar()
         self._build_editbar()
         self._build_sheetbar()
+        self._build_codebar()
         self._build_status()
         self._mem_timer = QTimer(self)
         self._mem_timer.setInterval(1000)
@@ -400,6 +401,8 @@ class MainWindow(QMainWindow):
         self.act_edit.setText("完成" if editing else "编辑")
         self.st_info.setText("编辑模式：改完按 Ctrl+S 保存" if editing else "已回到排版视图")
         self._set_modified(bool(getattr(v, "modified_flag", False)))
+        if getattr(v, "edit_kind", "") == "text":
+            self._code_sync()
 
     def _build_sheetbar(self):
         """表格编辑条：字体/对齐/数字/单元格/编辑，只在打开表格时出现。"""
@@ -702,6 +705,150 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+    # ---------- 代码 / 文本 工具条 ----------
+    def _build_codebar(self):
+        """代码编辑条：只在打开代码/文本文件时出现。"""
+        cb = QToolBar("code")
+        cb.setMovable(False)
+        cb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        cb.setStyleSheet(_SHEETBAR_QSS)
+        self.addToolBarBreak()
+        self.addToolBar(cb)
+        self.codebar = cb
+
+        def btn(text, slot, tip, width=None, checkable=False):
+            w = QToolButton()
+            w.setText(text)
+            w.setToolTip(tip)
+            w.setCheckable(checkable)
+            if width:
+                w.setFixedWidth(width)
+            if checkable:
+                w.toggled.connect(slot)
+            else:
+                w.clicked.connect(slot)
+            cb.addWidget(w)
+            return w
+
+        def lab(t):
+            l = QLabel(t)
+            l.setStyleSheet("color:#8b93a3;padding:0 4px 0 8px;")
+            cb.addWidget(l)
+            return l
+
+        self.code_lang = lab("语言 —")
+        self.code_enc = lab("UTF-8")
+        cb.addSeparator()
+
+        lab("编辑")
+        btn("注释", lambda: self._code("toggle_comment"),
+            "切换行注释 (Ctrl+/)")
+        btn("缩进", lambda: self._code("_indent_lines", True), "Tab：缩进选中行 / 插入 4 空格")
+        btn("反缩进", lambda: self._code("_indent_lines", False), "Shift+Tab：选中行左移 4 格")
+        btn("复制行", lambda: self._code("duplicate_line"), "复制当前行到下一行 (Ctrl+D)")
+        btn("删行", lambda: self._code("delete_line"), "删除当前行 (Ctrl+Shift+K)")
+        btn("上移行", lambda: self._code("move_line", -1), "当前行上移 (Alt+↑)")
+        btn("下移行", lambda: self._code("move_line", 1), "当前行下移 (Alt+↓)")
+        cb.addSeparator()
+
+        lab("跳转")
+        self.code_goto = QLineEdit()
+        self.code_goto.setPlaceholderText("行号")
+        self.code_goto.setFixedWidth(56)
+        self.code_goto.setAlignment(Qt.AlignCenter)
+        self.code_goto.returnPressed.connect(self._code_goto)
+        cb.addWidget(self.code_goto)
+        btn("跳转", self._code_goto, "跳到指定行 (Ctrl+G)")
+        self.code_wrap = btn("自动换行", self._code_wrap, "切换自动换行", checkable=True)
+        act = QAction(self)
+        act.setShortcut(QKeySequence("Ctrl+G"))
+        act.triggered.connect(lambda: (self.code_goto.setFocus(), self.code_goto.selectAll()))
+        self.addAction(act)
+        cb.addSeparator()
+
+        lab("替换")
+        self.code_old = QLineEdit()
+        self.code_old.setPlaceholderText("查找内容")
+        self.code_old.setFixedWidth(104)
+        self.code_old.returnPressed.connect(self._code_replace_one)
+        cb.addWidget(self.code_old)
+        self.code_new = QLineEdit()
+        self.code_new.setPlaceholderText("替换为")
+        self.code_new.setFixedWidth(104)
+        self.code_new.returnPressed.connect(self._code_replace_one)
+        cb.addWidget(self.code_new)
+        btn("替换", self._code_replace_one, "替换当前选中的下一处匹配")
+        btn("全部替换", self._code_replace_all, "替换全部匹配项")
+        cb.addSeparator()
+
+        btn("保存", self._save, "保存 (Ctrl+S)")
+        sp = QWidget()
+        sp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        cb.addWidget(sp)
+        hint = QLabel("可编辑 · 语法着色")
+        hint.setStyleSheet("color:#5d6472;padding-right:10px;")
+        cb.addWidget(hint)
+        cb.setVisible(False)
+
+    def _code(self, name, *args):
+        v = self._viewer()
+        fn = getattr(v, name, None) if v is not None else None
+        if fn is None:
+            return
+        try:
+            fn(*args)
+        except Exception as e:
+            self.st_info.setText(f"操作失败：{e}")
+
+    def _code_goto(self):
+        v = self._viewer()
+        if v is None or not hasattr(v, "goto_line"):
+            return
+        try:
+            n = int(self.code_goto.text().strip())
+        except ValueError:
+            return
+        v.goto_line(n)
+        self.code_goto.clear()
+        self.st_info.setText(f"已跳到第 {n} 行")
+
+    def _code_wrap(self, on):
+        v = self._viewer()
+        if v is not None and hasattr(v, "set_wrap"):
+            v.set_wrap(bool(on))
+
+    def _code_replace_one(self):
+        v = self._viewer()
+        if v is None or not hasattr(v, "replace_one"):
+            return
+        old, new = self.code_old.text(), self.code_new.text()
+        if not old:
+            return
+        ok = v.replace_one(old, new)
+        self.st_info.setText("已替换 1 处" if ok else "未找到更多匹配")
+
+    def _code_replace_all(self):
+        v = self._viewer()
+        if v is None or not hasattr(v, "replace_all"):
+            return
+        old, new = self.code_old.text(), self.code_new.text()
+        if not old:
+            return
+        n = v.replace_all(old, new)
+        self.st_info.setText(f"已替换 {n} 处")
+
+    def _code_sync(self):
+        v = self._viewer()
+        if v is None:
+            return
+        lang = getattr(v, "_lang", "") or ""
+        self.code_lang.setText(f"语言 {lang}" if lang else "语言 纯文本")
+        enc = getattr(v, "_encoding", "") or ""
+        self.code_enc.setText(enc or "—")
+        self.code_wrap.blockSignals(True)
+        self.code_wrap.setChecked(bool(getattr(v, "_wrap_pref", False)))
+        self.code_wrap.blockSignals(False)
+
     def _build_status(self):
         sb = self.statusBar()
         self.st_info = QLabel("就绪")
@@ -762,7 +909,7 @@ class MainWindow(QMainWindow):
         self._update_mem()
         # 用过哪种格式，就在后台把另外几种引擎补热，下一次打开免 import 等待
         others = {"pdf": "pymupdf", "slide": "pptx", "doc": "docx",
-                  "sheet": "lxml.etree"}
+                  "sheet": "lxml.etree", "image": "PySide6.QtSvg"}
         others.pop(kind, None)
         QTimer.singleShot(900, lambda: self._preload(tuple(others.values())))
 
@@ -776,6 +923,12 @@ class MainWindow(QMainWindow):
         if kind == "doc":
             from .docview import DocView
             return DocView()
+        if kind == "image":
+            from .imageview import ImageView
+            return ImageView()
+        if kind == "text":
+            from .textview import TextView
+            return TextView()
         from .slideview import SlideView
         return SlideView()
 
@@ -816,6 +969,10 @@ class MainWindow(QMainWindow):
         self.sheetbar2.setVisible(is_sheet)
         if is_sheet:
             self._sheet_sync()
+        is_text = getattr(v, "edit_kind", "") == "text"
+        self.codebar.setVisible(is_text)
+        if is_text:
+            self._code_sync()
         if editable:
             self._sync_fmt()
         else:

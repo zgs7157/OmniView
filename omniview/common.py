@@ -9,19 +9,97 @@ KINDS = {
     ".pdf": "pdf",
     ".xlsx": "sheet", ".xlsm": "sheet", ".csv": "sheet", ".tsv": "sheet",
     ".docx": "doc", ".docm": "doc", ".txt": "doc", ".md": "doc", ".markdown": "doc",
+    ".rtf": "doc", ".html": "doc", ".htm": "doc", ".xhtml": "doc",
+    ".odt": "doc", ".odp": "doc", ".odg": "doc", ".ods": "doc",
+    ".fodt": "doc", ".fodp": "doc", ".fodg": "doc", ".fods": "doc",
+    ".epub": "doc",
     ".pptx": "slide", ".pptm": "slide",
+    # 图片
+    ".png": "image", ".jpg": "image", ".jpeg": "image", ".jpe": "image", ".jfif": "image",
+    ".bmp": "image", ".gif": "image", ".webp": "image", ".ico": "image", ".cur": "image",
+    ".tif": "image", ".tiff": "image", ".svg": "image", ".svgz": "image",
+    ".tga": "image", ".ppm": "image", ".pgm": "image", ".pbm": "image", ".icns": "image", ".xpm": "image",
+    # 文本 / 代码 / 配置 / 日志
+    ".json": "text", ".jsonc": "text", ".json5": "text", ".ndjson": "text", ".jsonl": "text",
+    ".ipynb": "text", ".geojson": "text", ".webmanifest": "text", ".avsc": "text",
+    ".xml": "text", ".xaml": "text", ".xsl": "text", ".xslt": "text", ".xsd": "text",
+    ".plist": "text", ".csproj": "text", ".vbproj": "text", ".fsproj": "text",
+    ".vcxproj": "text", ".props": "text", ".targets": "text", ".xhtml": "text",
+    ".yaml": "text", ".yml": "text", ".toml": "text", ".ini": "text", ".cfg": "text",
+    ".conf": "text", ".cnf": "text", ".properties": "text", ".reg": "text", ".inf": "text",
+    ".log": "text", ".out": "text", ".env": "text", ".htaccess": "text",
+    ".py": "text", ".pyw": "text", ".pyi": "text", ".pyx": "text", ".pxd": "text",
+    ".js": "text", ".mjs": "text", ".cjs": "text", ".ts": "text",
+    ".jsx": "text", ".tsx": "text", ".vue": "text", ".svelte": "text",
+    ".css": "text", ".scss": "text", ".sass": "text", ".less": "text", ".styl": "text",
+    ".c": "text", ".h": "text", ".cpp": "text", ".hpp": "text", ".cc": "text", ".cxx": "text",
+    ".hh": "text", ".hxx": "text", ".inl": "text", ".ipp": "text", ".tpp": "text",
+    ".cu": "text", ".cuh": "text", ".cs": "text", ".csx": "text", ".vb": "text",
+    ".java": "text", ".kt": "text", ".kts": "text", ".scala": "text", ".sc": "text",
+    ".groovy": "text", ".gradle": "text", ".go": "text", ".rs": "text", ".rb": "text",
+    ".rake": "text", ".gemspec": "text", ".php": "text", ".phtml": "text",
+    ".lua": "text", ".swift": "text", ".dart": "text", ".r": "text", ".rmd": "text",
+    ".m": "text", ".mm": "text", ".pl": "text", ".pm": "text", ".jl": "text",
+    ".hs": "text", ".lhs": "text", ".ml": "text", ".mli": "text", ".erl": "text", ".hrl": "text",
+    ".ex": "text", ".exs": "text", ".clj": "text", ".cljs": "text", ".edn": "text",
+    ".fs": "text", ".fsx": "text", ".zig": "text", ".nim": "text", ".sol": "text",
+    ".asm": "text", ".s": "text", ".nasm": "text",
+    ".sh": "text", ".bash": "text", ".zsh": "text", ".fish": "text", ".ksh": "text",
+    ".csh": "text", ".bat": "text", ".cmd": "text", ".vbs": "text", ".vbe": "text",
+    ".wsf": "text", ".ps1": "text", ".psm1": "text", ".psd1": "text", ".sql": "text",
+    ".cmake": "text", ".mk": "text", ".mak": "text", ".make": "text",
+    ".dockerfile": "text", ".proto": "text", ".thrift": "text",
+    ".graphql": "text", ".gql": "text",
+    ".srt": "text", ".vtt": "text", ".ass": "text", ".ssa": "text", ".nfo": "text",
+    ".diff": "text", ".patch": "text", ".tex": "text", ".latex": "text",
+    ".bib": "text", ".sty": "text", ".cls": "text", ".rst": "text", ".adoc": "text",
+    ".asciidoc": "text", ".org": "text", ".textile": "text", ".tex2": "text",
 }
+# 没有扩展名的常见文本文件（按文件名识别）
+_TEXT_NAMES = {"makefile", "gnumakefile", "cmakelists.txt", "dockerfile", "containerfile",
+               "jenkinsfile", "vagrantfile", "gemfile", "rakefile", "brewfile", "procfile",
+               "license", "licence", "readme", "changelog", "authors", "notice", "copying",
+               ".env", ".env.local", ".env.example", ".gitignore", ".gitattributes",
+               ".editorconfig", ".dockerignore", ".gitconfig", ".npmrc", ".npmignore",
+               ".prettierrc", ".prettierignore", ".eslintrc", ".eslintignore", ".babelrc",
+               ".flake8", ".pylintrc", ".htaccess", ".bashrc", ".zshrc", ".profile",
+               ".vimrc", ".tmux.conf"}
 
-KIND_NAME = {"pdf": "PDF 文档", "sheet": "表格", "doc": "文档", "slide": "演示文稿"}
+KIND_NAME = {"pdf": "PDF 文档", "sheet": "表格", "doc": "文档", "slide": "演示文稿",
+             "image": "图片", "text": "代码 / 文本"}
 
 OPEN_FILTER = (
-    "所有支持的文件 (*.pdf *.xlsx *.xlsm *.csv *.tsv *.docx *.docm *.pptx *.pptm *.txt *.md);;"
-    "PDF (*.pdf);;表格 (*.xlsx *.xlsm *.csv *.tsv);;"
-    "文档 (*.docx *.docm *.txt *.md);;演示文稿 (*.pptx *.pptm);;所有文件 (*.*)"
+    "所有支持的文件 ("
+    "*.pdf *.xlsx *.xlsm *.csv *.tsv *.docx *.docm *.pptx *.pptm "
+    "*.txt *.md *.rtf *.html *.htm *.odt *.ods *.odp *.epub "
+    "*.png *.jpg *.jpeg *.gif *.bmp *.webp *.svg *.ico *.tif *.tiff "
+    "*.json *.xml *.yaml *.yml *.toml *.ini *.log *.py *.pyi *.js *.ts *.jsx *.tsx *.css *.scss "
+    "*.c *.h *.cpp *.hpp *.cc *.cxx *.cs *.java *.kt *.go *.rs *.rb *.php *.lua *.swift *.dart "
+    "*.sh *.bat *.cmd *.ps1 *.sql *.asm *.zig *.nim *.jl *.hs *.ml *.erl *.ex *.clj *.sol *.vue "
+    "*.proto *.graphql *.cmake *.mk *.diff *.patch *.tex *.bib *.ipynb);;"
+    "PDF (*.pdf);;"
+    "表格 (*.xlsx *.xlsm *.csv *.tsv);;"
+    "文档 (*.docx *.docm *.txt *.md *.rtf *.html *.htm *.odt *.ods *.odp *.epub);;"
+    "演示文稿 (*.pptx *.pptm);;"
+    "图片 (*.png *.jpg *.jpeg *.gif *.bmp *.webp *.svg *.ico *.tif *.tiff);;"
+    "代码/文本 (*.py *.pyi *.js *.ts *.jsx *.tsx *.css *.scss *.c *.h *.cpp *.hpp *.cc *.cxx "
+    "*.cs *.java *.kt *.go *.rs *.rb *.php *.lua *.swift *.dart *.sh *.bat *.ps1 *.sql *.asm "
+    "*.zig *.hs *.jl *.vue *.json *.xml *.yaml *.yml *.toml *.ini *.log *.md *.txt);;"
+    "所有文件 (*.*)"
 )
 
-_UNSUPPORTED = {".doc": "旧版 .doc 请在 Word 中另存为 .docx", ".xls": "旧版 .xls 请另存为 .xlsx",
-                ".ppt": "旧版 .ppt 请另存为 .pptx"}
+_UNSUPPORTED = {".doc": "旧版 .doc 请在 Word 中另存为 .docx（或用「另存为」选 .docx）",
+                ".xls": "旧版 .xls 请另存为 .xlsx",
+                ".ppt": "旧版 .ppt 请另存为 .pptx",
+                ".wps": "旧版 WPS 文字格式，请另存为 .docx 或 .odt",
+                ".et": "旧版 WPS 表格格式，请另存为 .xlsx 或 .ods",
+                ".dps": "旧版 WPS 演示格式，请另存为 .pptx 或 .odp",
+                ".pages": "苹果 Pages 格式，请导出为 .docx 或 PDF",
+                ".numbers": "苹果 Numbers 格式，请导出为 .xlsx 或 PDF",
+                ".key": "苹果 Keynote 格式，请导出为 .pptx 或 PDF",
+                ".heic": "HEIC 图片请先转成 JPG / PNG",
+                ".psd": "PSD 请先导出为 PNG / JPG",
+                ".xlsb": "二进制工作簿 .xlsb 请另存为 .xlsx"}
 
 
 class _PMC(ctypes.Structure):
@@ -34,7 +112,10 @@ class _PMC(ctypes.Structure):
 
 
 def kind_of(path: str) -> str | None:
-    return KINDS.get(os.path.splitext(path)[1].lower())
+    base = os.path.basename(path).lower()
+    if base in _TEXT_NAMES:
+        return "text"
+    return KINDS.get(os.path.splitext(base)[1])
 
 
 def unsupported_hint(path: str) -> str | None:
