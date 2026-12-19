@@ -1,6 +1,6 @@
-# OmniView 1.4.1
+# OmniView 1.4.2
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-3ce0c8.svg)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-4a9eff.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2064bit-4a9eff.svg)](#)
 
 一个**直接解析、不经过 Office 转换**的本地查看器 + 轻量编辑器，外加一个能一键出成稿的模板库。
@@ -202,6 +202,15 @@ D:\APP\OmniView
 
 ## 更新日志
 
+### 1.4.2
+
+新增：
+- 开源协议由 MIT 更换为 GNU General Public License v3.0（GPL-3.0），LICENSE 替换为 GPL-3.0 官方全文，README 徽章与许可证章节同步更新
+- 安装包、便携包、源码包同步升级到 1.4.2（安装向导许可协议页显示 GPL-3.0）
+
+修复了一些已知问题。
+
+
 ### 1.4.1
 
 新增：
@@ -270,4 +279,6 @@ D:\APP\OmniView
 
 ## 许可证
 
-MIT License，见 [LICENSE](LICENSE)。可以商用、修改、再分发，保留版权声明即可。
+GNU General Public License v3.0（GPL-3.0），见 [LICENSE](LICENSE)。Copyright (c) 2026 zgs7157。
+
+你可以自由使用、修改、再分发；修改后再分发时须以 GPL-3.0 开源，并保留版权与协议声明。
