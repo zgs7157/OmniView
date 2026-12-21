@@ -44,11 +44,11 @@ CODE_TEMPLATES = [
               'if __name__ == "__main__":\n    main()\n'),
     _code_tpl("c", "C 源文件", "标准 C · gcc/clang", ".c", "main", "C",
               '#include <stdio.h>\n\nint main(void) {\n    printf("Hello, OmniView!\\n");\n    return 0;\n}\n'),
-    _code_tpl("cpp", "C++ 源文件", "标准 C++ · g++/MSVC", ".cpp", "main", "C++",
+    _code_tpl("cpp", "C++ 源文件", "main.cpp · g++/MSVC", ".cpp", "main", "C++",
               '#include <iostream>\n\nint main() {\n    std::cout << "Hello, OmniView!" << std::endl;\n    return 0;\n}\n'),
-    _code_tpl("h", "C/C++ 头文件", "头文件 · 含保护宏", ".h", "header", "H",
+    _code_tpl("h", "C/C++ 头文件", "header.h · 含保护宏", ".h", "header", "H",
               '#pragma once\n\n#ifdef __cplusplus\nextern "C" {\n#endif\n\n\n#ifdef __cplusplus\n}\n#endif\n'),
-    _code_tpl("hpp", "C++ 头文件", "C++ 头文件", ".hpp", "header", "H++",
+    _code_tpl("hpp", "C++ 头文件", "header.hpp · 仅头文件", ".hpp", "header", "H++",
               '#pragma once\n\nnamespace app {\n\n}  // namespace app\n'),
     _code_tpl("java", "Java 源文件", "类模板 · JDK", ".java", "Main", "JV",
               'public class Main {\n    public static void main(String[] args) {\n'
@@ -185,8 +185,8 @@ class NewDialog(QDialog):
         self.grid.setWordWrap(True)
         self.grid.setSpacing(4)
         self.grid.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.grid.itemActivated.connect(lambda _it: self._create())
-        self.grid.itemDoubleClicked.connect(lambda _it: self._create())
+        self.grid.itemActivated.connect(lambda it: self._create(it))
+        self.grid.itemDoubleClicked.connect(lambda it: self._create(it))
         right.addWidget(self.grid, 1)
 
         # 在线来源
@@ -276,8 +276,8 @@ class NewDialog(QDialog):
         self._populate()
 
     # ---------- 创建 ----------
-    def _create(self):
-        it = self.grid.currentItem()
+    def _create(self, it=None):
+        it = it or self.grid.currentItem()
         if it is None:
             return
         tpl = it.data(Qt.UserRole)
@@ -287,6 +287,8 @@ class NewDialog(QDialog):
                                               f"{ext.lstrip('.').upper()} (*{ext})")
         if not path:
             return
+        if not path.lower().endswith(ext.lower()):
+            path += ext
         self._last_dir = os.path.dirname(path)
         try:
             if tpl["id"].startswith("blank_"):

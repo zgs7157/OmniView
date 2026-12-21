@@ -1,4 +1,4 @@
-# OmniView 1.4.3
+# OmniView 1.4.4
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-4a9eff.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2064bit-4a9eff.svg)](#)
@@ -204,6 +204,14 @@ D:\APP\OmniView
 - 代码视图的语法着色是轻量正则高亮，不涉及语义分析、自动补全与 LSP 跳转。
 
 ## 更新日志
+
+### 1.4.4
+
+新增：
+- 新建 / 模板库的 C++ 模板说明补充明确后缀（main.cpp / header.hpp / header.h），源码与头文件一眼区分
+
+修复了一些已知问题。
+
 
 ### 1.4.3
 

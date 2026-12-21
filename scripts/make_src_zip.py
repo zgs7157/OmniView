@@ -2,7 +2,7 @@ import os
 import zipfile
 
 root = r"D:\APP\OmniView"
-out = r"D:\Doubao\chats\2026-12-16\OmniView-1.4.3-src.zip"
+out = r"D:\Doubao\chats\2026-12-16\OmniView-1.4.4-src.zip"
 skip_dirs = {"__pycache__", ".venv", "dist", "build", "samples", "shots", "release", ".git", ".idea"}
 os.makedirs(os.path.dirname(out), exist_ok=True)
 if os.path.exists(out):
