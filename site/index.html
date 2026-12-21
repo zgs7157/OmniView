@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OmniView — 极速轻量的本地全能文档查看与编辑器</title>
+<meta name="description" content="OmniView 是一款直接解析 PDF / Word / Excel / PPT / 图片 / 代码的 Windows 本地查看器与轻量编辑器：打开即出画面、内存不膨胀、轻到能改。">
+<meta name="theme-color" content="#0b0f17">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234a9eff'/%3E%3Cstop offset='1' stop-color='%2322d3ee'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%230b0f17'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='url(%23g)' stroke-width='8'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#080b12; --bg2:#0d1320; --panel:#111827; --panel2:#151e2e;
+  --line:rgba(148,163,184,.16); --line2:rgba(148,163,184,.28);
+  --text:#e6edf7; --muted:#8b96a8; --dim:#5d6779;
+  --blue:#4a9eff; --cyan:#22d3ee; --green:#34d399; --violet:#a78bfa; --amber:#fbbf24;
+  --grad:linear-gradient(135deg,#4a9eff 0%,#22d3ee 100%);
+  --radius:16px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{
+  font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+  background:var(--bg); color:var(--text); line-height:1.65; -webkit-font-smoothing:antialiased;
+  overflow-x:hidden;
+}
+a{color:inherit;text-decoration:none}
+img{max-width:100%;display:block}
+.wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+.mono{font-family:"Cascadia Code","JetBrains Mono",Consolas,"Courier New",monospace}
+
+/* ===== 背景光效 ===== */
+.bg-fx{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
+.bg-fx::before{
+  content:"";position:absolute;inset:0;
+  background-image:linear-gradient(rgba(148,163,184,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(148,163,184,.05) 1px,transparent 1px);
+  background-size:56px 56px;
+  mask-image:radial-gradient(ellipse 80% 60% at 50% 0%,#000 30%,transparent 80%);
+  -webkit-mask-image:radial-gradient(ellipse 80% 60% at 50% 0%,#000 30%,transparent 80%);
+}
+.glow{position:absolute;border-radius:50%;filter:blur(110px);opacity:.32}
+.g1{width:560px;height:560px;background:#2563eb;top:-220px;left:-120px}
+.g2{width:480px;height:480px;background:#0ea5e9;top:-160px;right:-140px;opacity:.24}
+.g3{width:420px;height:420px;background:#7c3aed;top:1100px;left:-200px;opacity:.14}
+
+/* ===== 导航 ===== */
+header{
+  position:sticky;top:0;z-index:50;
+  background:rgba(8,11,18,.72);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  border-bottom:1px solid transparent;transition:border-color .25s,background .25s;
+}
+header.scrolled{border-bottom-color:var(--line);background:rgba(8,11,18,.9)}
+.nav{display:flex;align-items:center;height:64px;gap:28px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;letter-spacing:.2px}
+.logo svg{width:30px;height:30px;flex:none}
+.nav-links{display:flex;gap:26px;margin-left:8px;font-size:14.5px;color:var(--muted)}
+.nav-links a{transition:color .2s;position:relative}
+.nav-links a:hover{color:var(--text)}
+.nav-right{margin-left:auto;display:flex;align-items:center;gap:12px}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  height:40px;padding:0 18px;border-radius:10px;font-size:14.5px;font-weight:600;
+  transition:transform .15s,box-shadow .2s,background .2s,border-color .2s;white-space:nowrap;cursor:pointer;
+  border:1px solid transparent;
+}
+.btn:active{transform:translateY(1px)}
+.btn-primary{background:var(--grad);color:#04121f;box-shadow:0 6px 24px -6px rgba(74,158,255,.55)}
+.btn-primary:hover{box-shadow:0 10px 30px -6px rgba(74,158,255,.7);transform:translateY(-1px)}
+.btn-ghost{border-color:var(--line2);color:var(--text);background:rgba(255,255,255,.03)}
+.btn-ghost:hover{border-color:var(--blue);background:rgba(74,158,255,.08)}
+.btn-sm{height:34px;padding:0 14px;font-size:13.5px;border-radius:9px}
+
+/* ===== Hero ===== */
+.hero{padding:84px 0 36px;position:relative}
+.hero-top{display:flex;flex-direction:column;align-items:center;text-align:center;max-width:860px;margin:0 auto}
+.pill{
+  display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;
+  border:1px solid rgba(74,158,255,.35);background:rgba(74,158,255,.08);color:#9ccbff;
+  font-size:13px;font-weight:600;margin-bottom:22px;
+}
+.pill .dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px rgba(52,211,153,.18)}
+h1{
+  font-size:clamp(36px,5.4vw,62px);line-height:1.14;font-weight:800;letter-spacing:-.5px;
+  margin-bottom:20px;
+}
+h1 .grad{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{font-size:clamp(16px,1.7vw,19px);color:var(--muted);max-width:680px;margin-bottom:34px}
+.hero-cta{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;margin-bottom:18px}
+.hero-cta .btn{height:48px;padding:0 26px;font-size:15.5px;border-radius:12px}
+.hero-meta{display:flex;gap:20px;flex-wrap:wrap;justify-content:center;color:var(--dim);font-size:13.5px}
+.hero-meta span{display:inline-flex;align-items:center;gap:6px}
+.hero-meta i{width:4px;height:4px;border-radius:50%;background:var(--dim);display:inline-block}
+
+/* 窗口展示 */
+.showcase{margin:52px auto 0;max-width:1060px;position:relative}
+.window{
+  border-radius:16px;overflow:hidden;border:1px solid var(--line2);
+  background:#0c111b;box-shadow:0 30px 80px -24px rgba(0,0,0,.85),0 0 0 1px rgba(255,255,255,.03) inset,0 0 90px -30px rgba(74,158,255,.45);
+}
+.window-bar{height:38px;display:flex;align-items:center;gap:8px;padding:0 16px;background:#0f1624;border-bottom:1px solid var(--line)}
+.window-bar .wd{width:11px;height:11px;border-radius:50%}
+.window-bar .t{margin:0 auto;color:var(--dim);font-size:12.5px}
+.window img{width:100%}
+
+/* 数据条 */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:64px 0 0}
+.stat{
+  padding:22px 20px;border-radius:var(--radius);border:1px solid var(--line);
+  background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.01));
+  text-align:center;
+}
+.stat b{display:block;font-size:clamp(24px,3vw,34px);font-weight:800;letter-spacing:-.5px;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.stat span{font-size:13.5px;color:var(--muted)}
+
+/* ===== 通用章节 ===== */
+section{padding:96px 0 0}
+.sec-head{text-align:center;max-width:700px;margin:0 auto 46px}
+.kicker{display:inline-block;font-size:13px;font-weight:700;letter-spacing:2px;color:var(--cyan);text-transform:uppercase;margin-bottom:12px}
+h2{font-size:clamp(26px,3.6vw,40px);font-weight:800;letter-spacing:-.3px;line-height:1.25;margin-bottom:14px}
+.sec-head p{color:var(--muted);font-size:16px}
+
+/* ===== 功能卡片 ===== */
+.features{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.card{
+  padding:26px 24px;border-radius:var(--radius);border:1px solid var(--line);
+  background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,.012));
+  transition:border-color .25s,transform .25s,box-shadow .25s;position:relative;overflow:hidden;
+}
+.card:hover{border-color:rgba(74,158,255,.45);transform:translateY(-3px);box-shadow:0 18px 50px -22px rgba(74,158,255,.4)}
+.card .ico{
+  width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;
+  margin-bottom:18px;background:rgba(74,158,255,.12);color:#7cb9ff;border:1px solid rgba(74,158,255,.22);
+}
+.card .ico svg{width:22px;height:22px}
+.card.c2 .ico{background:rgba(52,211,153,.1);color:#5eead4;border-color:rgba(52,211,153,.22)}
+.card.c3 .ico{background:rgba(167,139,250,.12);color:#c4b5fd;border-color:rgba(167,139,250,.24)}
+.card.c4 .ico{background:rgba(251,191,36,.1);color:#fcd34d;border-color:rgba(251,191,36,.22)}
+.card h3{font-size:17.5px;font-weight:700;margin-bottom:8px}
+.card p{font-size:14.5px;color:var(--muted)}
+.card .tagrow{margin-top:14px;display:flex;flex-wrap:wrap;gap:6px}
+.tag{font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid var(--line2);color:#a9b4c6;background:rgba(255,255,255,.03)}
+
+/* ===== 截图切换 ===== */
+.tabs{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:26px}
+.tab{
+  padding:9px 18px;border-radius:999px;font-size:14px;font-weight:600;color:var(--muted);
+  border:1px solid var(--line);background:rgba(255,255,255,.02);cursor:pointer;transition:all .2s;
+}
+.tab:hover{color:var(--text);border-color:var(--line2)}
+.tab.on{color:#04121f;background:var(--grad);border-color:transparent}
+.gallery{max-width:1060px;margin:0 auto}
+.gallery .caption{text-align:center;color:var(--muted);font-size:14.5px;margin-top:16px;min-height:24px}
+.fade{animation:fadein .35s ease}
+@keyframes fadein{from{opacity:.3;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* ===== 格式 ===== */
+.formats{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.fmt{
+  padding:24px;border-radius:var(--radius);border:1px solid var(--line);
+  background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.01));
+}
+.fmt h3{display:flex;align-items:center;gap:10px;font-size:16.5px;margin-bottom:6px}
+.fmt h3 em{font-style:normal;font-size:12px;font-weight:700;padding:2px 8px;border-radius:6px;background:rgba(74,158,255,.14);color:#8cc4ff}
+.fmt p{font-size:13.5px;color:var(--muted);margin-bottom:14px}
+.fmt .chips{display:flex;flex-wrap:wrap;gap:7px}
+.chip{font-size:12.5px;padding:3px 10px;border-radius:8px;background:rgba(255,255,255,.045);border:1px solid var(--line);color:#c4cede}
+
+/* ===== 下载 ===== */
+.dl-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;align-items:stretch}
+.dl{
+  padding:28px 26px;border-radius:18px;border:1px solid var(--line);
+  background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,.012));
+  display:flex;flex-direction:column;position:relative;
+}
+.dl.main{border-color:rgba(74,158,255,.55);background:linear-gradient(180deg,rgba(74,158,255,.12),rgba(74,158,255,.03));box-shadow:0 22px 60px -28px rgba(74,158,255,.55)}
+.dl .badge{position:absolute;top:-12px;left:26px;font-size:12px;font-weight:700;padding:3px 12px;border-radius:999px;background:var(--grad);color:#04121f}
+.dl h3{font-size:19px;margin-bottom:6px}
+.dl .size{font-size:13px;color:var(--dim);margin-bottom:16px}
+.dl ul{list-style:none;font-size:14px;color:var(--muted);display:flex;flex-direction:column;gap:7px;margin-bottom:24px}
+.dl ul li{display:flex;gap:8px;align-items:flex-start}
+.dl ul li::before{content:"✓";color:var(--green);font-weight:700;flex:none}
+.dl .btn{margin-top:auto;width:100%;height:44px}
+.dl-note{margin-top:22px;font-size:13.5px;color:var(--dim);text-align:center}
+
+/* ===== 更新日志 ===== */
+.logs{max-width:860px;margin:0 auto;position:relative}
+.log{position:relative;padding:0 0 22px 30px;border-left:1px solid var(--line);margin-left:10px}
+.log:last-child{border-left-color:transparent;padding-bottom:0}
+.log::before{content:"";position:absolute;left:-6px;top:6px;width:11px;height:11px;border-radius:50%;background:var(--bg);border:2px solid var(--blue)}
+.log:first-child::before{background:var(--blue);box-shadow:0 0 0 4px rgba(74,158,255,.2)}
+.log h3{font-size:18px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.log h3 .ver{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent;font-weight:800}
+.log .date{font-size:12.5px;color:var(--dim);font-weight:500}
+.log ul{list-style:none;margin:12px 0 0;display:flex;flex-direction:column;gap:6px;font-size:14.5px;color:var(--muted)}
+.log ul li{padding-left:16px;position:relative}
+.log ul li::before{content:"";position:absolute;left:0;top:.72em;width:5px;height:5px;border-radius:50%;background:var(--cyan)}
+.log .fix{font-size:14px;color:var(--dim);margin-top:10px}
+
+/* ===== 结尾 CTA ===== */
+.cta{
+  margin-top:96px;padding:52px 36px;border-radius:22px;text-align:center;
+  border:1px solid rgba(74,158,255,.35);
+  background:radial-gradient(ellipse 70% 120% at 50% 0%,rgba(74,158,255,.18),rgba(13,19,32,.6) 70%);
+}
+.cta h2{margin-bottom:10px}
+.cta p{color:var(--muted);margin-bottom:28px}
+.cta .hero-cta{margin-bottom:0}
+
+/* ===== 页脚 ===== */
+footer{margin-top:96px;border-top:1px solid var(--line);padding:36px 0 44px;color:var(--dim);font-size:13.5px}
+.foot{display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap;align-items:center}
+.foot .fl{display:flex;align-items:center;gap:10px;color:var(--muted);font-weight:600}
+.foot .fl svg{width:22px;height:22px}
+.foot-links{display:flex;gap:22px;flex-wrap:wrap}
+.foot-links a:hover{color:var(--text)}
+
+/* ===== 动画 ===== */
+.reveal{opacity:0;transform:translateY(18px);transition:opacity .6s ease,transform .6s ease}
+.reveal.in{opacity:1;transform:none}
+
+/* ===== 响应式 ===== */
+@media (max-width:960px){
+  .features,.formats,.dl-grid{grid-template-columns:repeat(2,1fr)}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .nav-links{display:none}
+}
+@media (max-width:640px){
+  .wrap{padding:0 18px}
+  section{padding-top:72px}
+  .hero{padding-top:56px}
+  .features,.formats,.dl-grid{grid-template-columns:1fr}
+  .nav-right .hide-sm{display:none}
+  .cta{padding:40px 20px}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  .reveal{opacity:1;transform:none;transition:none}
+  .fade{animation:none}
+}
+</style>
+</head>
+<body>
+<div class="bg-fx"><div class="glow g1"></div><div class="glow g2"></div><div class="glow g3"></div></div>
+
+<!-- ===== 导航 ===== -->
+<header id="top">
+  <div class="wrap nav">
+    <a class="logo" href="#top">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4a9eff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="#0f1624"/><circle cx="32" cy="32" r="17" fill="none" stroke="url(#lg)" stroke-width="8"/></svg>
+      OmniView
+    </a>
+    <nav class="nav-links">
+      <a href="#features">功能</a>
+      <a href="#gallery">截图</a>
+      <a href="#formats">格式支持</a>
+      <a href="#download">下载</a>
+      <a href="#changelog">更新日志</a>
+    </nav>
+    <div class="nav-right">
+      <a class="btn btn-ghost btn-sm hide-sm" href="https://github.com/zgs7157/OmniView" target="_blank" rel="noopener">GitHub</a>
+      <a class="btn btn-primary btn-sm" href="#download">免费下载</a>
+    </div>
+  </div>
+</header>
+
+<!-- ===== Hero ===== -->
+<main>
+<div class="wrap">
+  <section class="hero" style="padding-top:84px">
+    <div class="hero-top">
+      <span class="pill"><span class="dot"></span>v1.4.3 已发布 · GPL-3.0 开源</span>
+      <h1>一个窗口，<span class="grad">看遍并改遍</span><br>你电脑上的每一种文档</h1>
+      <p class="lead">OmniView 是一款直接解析文件结构的 Windows 本地查看器与轻量编辑器。PDF、Word、Excel、PPT、图片、代码，打开即出画面——不经过 Office 转换，不套浏览器壳，轻到能改。</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="https://github.com/zgs7157/OmniView/releases/download/v1.4.3/OmniView-1.4.3-setup.exe">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>
+          下载安装包 v1.4.3
+        </a>
+        <a class="btn btn-ghost" href="https://github.com/zgs7157/OmniView" target="_blank" rel="noopener">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.7.5.5 5.7.5 12c0 5.1 3.3 9.4 7.9 10.9.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.4 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6 4.6-1.5 7.9-5.8 7.9-10.9C23.5 5.7 18.3.5 12 .5z"/></svg>
+          在 GitHub 上查看源码
+        </a>
+      </div>
+      <div class="hero-meta">
+        <span>Windows 10 / 11 · 64 位</span><i></i>
+        <span>安装包 51.2 MB</span><i></i>
+        <span>开源协议 GPL-3.0</span><i></i>
+        <span>无需联网 · 本地解析</span>
+      </div>
+    </div>
+
+    <div class="showcase reveal">
+      <div class="window">
+        <div class="window-bar">
+          <span class="wd" style="background:#ff5f57"></span><span class="wd" style="background:#febc2e"></span><span class="wd" style="background:#28c840"></span>
+          <span class="t">OmniView · code_demo.py</span>
+        </div>
+        <img src="assets/code.jpg" width="1600" height="1039" alt="OmniView 代码视图：Python 语法着色与查找">
+      </div>
+    </div>
+
+    <div class="stats reveal">
+      <div class="stat"><b>26 ms</b><span>打开 60 页 PDF</span></div>
+      <div class="stat"><b>84 ms</b><span>打开 2 万行 XLSX</span></div>
+      <div class="stat"><b>15 ms</b><span>打开 10 万行 CSV</span></div>
+      <div class="stat"><b>~110 MB</b><span>空窗口内存占用</span></div>
+    </div>
+  </section>
+</div>
+
+<!-- ===== 功能 ===== -->
+<section id="features">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker">Features</span>
+      <h2>不只是能看，还要快、要省、要能改</h2>
+      <p>设计目标只有三条：打开即出画面、内存不随文件变大而膨胀、轻到能改。</p>
+    </div>
+    <div class="features">
+      <div class="card reveal">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>
+        <h3>直接解析，零转换</h3>
+        <p>不调用 LibreOffice / Office 转 PDF，不套 Electron 壳。直接读文件内部结构，原生 Qt 绘制，打开即出画面。</p>
+        <div class="tagrow"><span class="tag">按需读盘</span><span class="tag">有界 LRU 位图缓存</span></div>
+      </div>
+      <div class="card c2 reveal">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg></div>
+        <h3>表格编辑，像 Excel 一样</h3>
+        <p>双击即改、公式原样写回，字体边框、对齐换行、合并居中、数字格式、条件格式、格式刷、冻结窗格一应俱全。</p>
+        <div class="tagrow"><span class="tag">单元格级补丁保存</span><span class="tag">自动求和 / 填充 / 筛选</span></div>
+      </div>
+      <div class="card c3 reveal">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
+        <h3>演示与文档就地编辑</h3>
+        <p>PPT 里选对象、拖动缩放、改文字、插图形与图片、增删页；Word 切换段落模式整篇修改，保存保留原样式。</p>
+        <div class="tagrow"><span class="tag">整包快照撤销</span><span class="tag">Ctrl+S 存回原文件</span></div>
+      </div>
+      <div class="card c4 reveal">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 6-6 6 6 6M16 6l6 6-6 6M14 4l-4 16"/></svg></div>
+        <h3>代码视图，50+ 语言着色</h3>
+        <p>150+ 种文本 / 代码 / 配置格式统一走代码视图：等宽字体、行号、语法着色，还能编辑、查找替换、跳转行、切换注释。</p>
+        <div class="tagrow"><span class="tag">保持原编码与换行</span><span class="tag">4 MB 大文件只读保护</span></div>
+      </div>
+      <div class="card reveal">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/><rect x="3" y="3" width="18" height="18" rx="3"/></svg></div>
+        <h3>新建与模板库</h3>
+        <p>空白文档 / 演示 / 表格 / PDF 一键新建；14 套内置模板离线出成稿，22 种代码模板直接起步；还支持本机模板导入与直链下载。</p>
+        <div class="tagrow"><span class="tag">离线可用</span><span class="tag">简历 / 周报 / 预算表…</span></div>
+      </div>
+      <div class="card c2 reveal">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6l-8-4z"/><path d="m9 12 2 2 4-4"/></svg></div>
+        <h3>安装向导，按需选择</h3>
+        <p>安装时可选择是否安装编程语言支持：全选或只勾几个语言即可启用语法着色；Python / Node / JDK / Go 运行环境可选装，不勾直接跳过。</p>
+        <div class="tagrow"><span class="tag">46 种语言清单</span><span class="tag">不创建快捷方式</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 截图 ===== -->
+<section id="gallery">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker">Screenshots</span>
+      <h2>真实界面，所见即所得</h2>
+      <p>深色界面、就地编辑、模板即开即用。</p>
+    </div>
+    <div class="tabs reveal" id="tabs">
+      <button class="tab on" data-img="assets/code.jpg" data-cap="代码视图：Python 语法着色、行号与查找高亮，可直接编辑与跳转行">代码编辑</button>
+      <button class="tab" data-img="assets/sheet.jpg" data-cap="表格编辑：公式、样式、边框、条件格式、冻结窗格，保存为单元格级补丁">表格编辑</button>
+      <button class="tab" data-img="assets/slides.jpg" data-cap="演示文稿：自研渲染管线，缩略图 + 当前页重绘，选对象即可改">演示文稿</button>
+      <button class="tab" data-img="assets/doc.jpg" data-cap="文档查看与编辑：段落模式整篇修改，保留原段落样式">文档</button>
+      <button class="tab" data-img="assets/pdf.jpg" data-cap="PDF：按当前缩放光栅化可见页，缩略图后台线程顺序渲染">PDF</button>
+      <button class="tab" data-img="assets/newdialog.jpg" data-cap="新建 / 模板库：空白文件、代码模板与内置成稿模板">模板库</button>
+      <button class="tab" data-img="assets/installer.jpg" data-cap="安装向导：选择编程语言支持，全选 / 清空 / 只选几个">安装选项</button>
+    </div>
+    <div class="gallery reveal">
+      <div class="window">
+        <div class="window-bar">
+          <span class="wd" style="background:#ff5f57"></span><span class="wd" style="background:#febc2e"></span><span class="wd" style="background:#28c840"></span>
+          <span class="t" id="win-title">OmniView · code_demo.py</span>
+        </div>
+        <img id="shot" src="assets/code.jpg" width="1600" height="1039" alt="OmniView 界面截图">
+      </div>
+      <p class="caption" id="cap">代码视图：Python 语法着色、行号与查找高亮，可直接编辑与跳转行</p>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 格式支持 ===== -->
+<section id="formats">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker">Formats</span>
+      <h2>六类文件，一个窗口全兼容</h2>
+      <p>查看、编辑、另存放在同一个标签页里完成。</p>
+    </div>
+    <div class="formats">
+      <div class="fmt reveal">
+        <h3>PDF <em>查看</em></h3>
+        <p>PyMuPDF 按缩放直出可见页，放大自动降采样，内存有硬上限。</p>
+        <div class="chips"><span class="chip">.pdf</span><span class="chip">页面跳转</span><span class="chip">缩放适配</span><span class="chip">全文查找</span></div>
+      </div>
+      <div class="fmt reveal">
+        <h3>表格 <em>查看 · 编辑</em></h3>
+        <p>自带 xlsxlight 读取器，2 万行 × 12 列毫秒级打开；保存保留原图表与格式。</p>
+        <div class="chips"><span class="chip">.xlsx</span><span class="chip">.xlsm</span><span class="chip">.csv</span><span class="chip">.tsv</span></div>
+      </div>
+      <div class="fmt reveal">
+        <h3>演示文稿 <em>查看 · 编辑</em></h3>
+        <p>只渲染当前页，翻页即重绘；形状树级编辑，拖动缩放改文字插图片。</p>
+        <div class="chips"><span class="chip">.pptx</span><span class="chip">.pptm</span></div>
+      </div>
+      <div class="fmt reveal">
+        <h3>文档 <em>查看 · 编辑</em></h3>
+        <p>轻量块结构，滚到底再续渲染；内嵌图片自动压缩嵌入，不卡顿。</p>
+        <div class="chips"><span class="chip">.docx</span><span class="chip">.docm</span><span class="chip">.odt</span><span class="chip">.rtf</span><span class="chip">.txt</span></div>
+      </div>
+      <div class="fmt reveal">
+        <h3>代码 / 文本 <em>查看 · 编辑</em></h3>
+        <p>50+ 语言语法着色，编辑增强、替换、跳转行、原编码原换行写回。</p>
+        <div class="chips"><span class="chip">.py</span><span class="chip">.c/.cpp/.h</span><span class="chip">.java</span><span class="chip">.cs</span><span class="chip">.js/.ts</span><span class="chip">.go</span><span class="chip">.rs</span><span class="chip">.php</span><span class="chip">.sql</span><span class="chip">.json/.yaml</span><span class="chip">.xml</span><span class="chip">.md</span><span class="chip">Makefile</span><span class="chip">Dockerfile</span><span class="chip">+.env</span></div>
+      </div>
+      <div class="fmt reveal">
+        <h3>图片 <em>查看</em></h3>
+        <p>顺手的本地图片浏览，缩放平移流畅，和文档在同一窗口切换。</p>
+        <div class="chips"><span class="chip">.png</span><span class="chip">.jpg/.jpeg</span><span class="chip">.webp</span><span class="chip">.gif</span><span class="chip">.bmp</span><span class="chip">.svg</span><span class="chip">.ico</span><span class="chip">.tiff</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 下载 ===== -->
+<section id="download">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker">Download</span>
+      <h2>免费下载 OmniView 1.4.3</h2>
+      <p>开源、免费、无广告。所有版本均来自 GitHub Releases。</p>
+    </div>
+    <div class="dl-grid">
+      <div class="dl main reveal">
+        <span class="badge">推荐 · 最新版</span>
+        <h3>安装程序</h3>
+        <div class="size mono">OmniView-1.4.3-setup.exe · 51.2 MB</div>
+        <ul>
+          <li>Windows 10 / 11 64 位</li>
+          <li>默认安装到 D:\APP\OmniView</li>
+          <li>向导内可选编程语言支持与运行环境</li>
+          <li>自带卸载程序，不创建快捷方式</li>
+        </ul>
+        <a class="btn btn-primary" href="https://github.com/zgs7157/OmniView/releases/download/v1.4.3/OmniView-1.4.3-setup.exe">下载安装包</a>
+      </div>
+      <div class="dl reveal">
+        <h3>免安装便携版</h3>
+        <div class="size mono">OmniView-1.4.3-win64.zip · 73.8 MB</div>
+        <ul>
+          <li>解压即用，不写注册表</li>
+          <li>适合放 U 盘随身携带</li>
+          <li>包含完整运行库</li>
+          <li>与安装版功能一致</li>
+        </ul>
+        <a class="btn btn-ghost" href="https://github.com/zgs7157/OmniView/releases/download/v1.4.3/OmniView-1.4.3-win64.zip">下载便携版</a>
+      </div>
+      <div class="dl reveal">
+        <h3>源代码</h3>
+        <div class="size mono">OmniView-1.4.3-src.zip · 155 KB</div>
+        <ul>
+          <li>Python 3.13 + PySide6 + PyMuPDF</li>
+          <li>GPL-3.0 协议，欢迎参与贡献</li>
+          <li>发布包、安装脚本、测试脚本齐全</li>
+          <li>可在 GitHub 查看提交历史与 Issue</li>
+        </ul>
+        <a class="btn btn-ghost" href="https://github.com/zgs7157/OmniView/releases/download/v1.4.3/OmniView-1.4.3-src.zip">下载源码包</a>
+      </div>
+    </div>
+    <p class="dl-note">历史版本与校验信息请见 <a href="https://github.com/zgs7157/OmniView/releases" target="_blank" rel="noopener" style="color:var(--blue)">GitHub Releases</a></p>
+  </div>
+</section>
+
+<!-- ===== 更新日志 ===== -->
+<section id="changelog">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker">Changelog</span>
+      <h2>更新日志</h2>
+      <p>每个版本都在 GitHub 上有对应的 Release 与安装包。</p>
+    </div>
+    <div class="logs reveal">
+      <div class="log">
+        <h3><span class="ver">v1.4.3</span><span class="date">2026-12-19</span></h3>
+        <ul>
+          <li>「新建 / 模板库」增加「代码」分类，内置 22 种代码模板（Python / C / C++ / 头文件 / Java / C# / JavaScript / TypeScript / CSS / JSON / YAML / XML / Go / Rust / Kotlin / PHP / Ruby / Shell / PowerShell / 批处理 / SQL），创建后直接进入语法着色代码视图编辑</li>
+          <li>代码模板按语言给出默认文件名（main.py、main.cpp、index.php 等）</li>
+        </ul>
+        <p class="fix">修复了一些已知问题。</p>
+      </div>
+      <div class="log">
+        <h3><span class="ver">v1.4.2</span><span class="date">2026-12-19</span></h3>
+        <ul>
+          <li>开源协议由 MIT 更换为 GNU General Public License v3.0（GPL-3.0）</li>
+          <li>安装包、便携包、源码包同步升级，安装向导许可协议页显示 GPL-3.0</li>
+        </ul>
+        <p class="fix">修复了一些已知问题。</p>
+      </div>
+      <div class="log">
+        <h3><span class="ver">v1.4.1</span><span class="date">2026-12-19</span></h3>
+        <ul>
+          <li>新增 Inno Setup 安装包，安装时可选择是否安装编程语言支持：全选或只勾选部分语言</li>
+          <li>可选安装 Python / Node.js / JDK / Go 运行环境</li>
+          <li>未安装的语言按纯文本打开，仍可编辑</li>
+        </ul>
+        <p class="fix">修复了一些已知问题。</p>
+      </div>
+      <div class="log">
+        <h3><span class="ver">v1.4.0</span><span class="date">2026-12-19</span></h3>
+        <ul>
+          <li>代码 / 文本视图升级为可编辑 + 语法着色，支持 50+ 语言</li>
+          <li>新增代码工具条：注释、缩进 / 反缩进、复制行、删行、上下移行、跳转行、自动换行、替换 / 全部替换、保存</li>
+          <li>150+ 扩展名兼容，自动识别 UTF-8 / UTF-16 / GB18030 并原编码原换行写回</li>
+        </ul>
+        <p class="fix">修复了一些已知问题。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 结尾 CTA ===== -->
+<div class="wrap">
+  <div class="cta reveal">
+    <h2>把文档处理，装进一个窗口</h2>
+    <p>免费下载 OmniView，告别「转 PDF 等半天、开个表占 1G 内存」。</p>
+    <div class="hero-cta">
+      <a class="btn btn-primary" href="https://github.com/zgs7157/OmniView/releases/download/v1.4.3/OmniView-1.4.3-setup.exe">立即下载 v1.4.3</a>
+      <a class="btn btn-ghost" href="https://github.com/zgs7157/OmniView" target="_blank" rel="noopener">GitHub 仓库</a>
+    </div>
+  </div>
+</div>
+</main>
+
+<!-- ===== 页脚 ===== -->
+<footer>
+  <div class="wrap foot">
+    <div class="fl">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4a9eff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="#0f1624"/><circle cx="32" cy="32" r="17" fill="none" stroke="url(#lg2)" stroke-width="8"/></svg>
+      OmniView
+    </div>
+    <div class="foot-links">
+      <a href="https://github.com/zgs7157/OmniView" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/zgs7157/OmniView/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/zgs7157/OmniView/blob/main/LICENSE" target="_blank" rel="noopener">GPL-3.0 License</a>
+      <a href="https://zgs7157.github.io/" target="_blank" rel="noopener">更多项目</a>
+    </div>
+    <div>© 2026 zgs7157 · Built with care.</div>
+  </div>
+</footer>
+
+<script>
+// 导航滚动阴影
+const header = document.querySelector('header');
+const onScroll = () => header.classList.toggle('scrolled', window.scrollY > 8);
+window.addEventListener('scroll', onScroll, {passive: true});
+onScroll();
+
+// 截图切换
+const shot = document.getElementById('shot');
+const cap = document.getElementById('cap');
+const winTitle = document.getElementById('win-title');
+const titles = {
+  'assets/code.jpg': 'OmniView · code_demo.py',
+  'assets/sheet.jpg': 'OmniView · 月度预算表.xlsx',
+  'assets/slides.jpg': 'OmniView · 商业提案.pptx',
+  'assets/doc.jpg': 'OmniView · 项目周报.docx',
+  'assets/pdf.jpg': 'OmniView · report_60p.pdf',
+  'assets/newdialog.jpg': 'OmniView · 新建 / 模板库',
+  'assets/installer.jpg': 'OmniView · 安装向导'
+};
+document.querySelectorAll('#tabs .tab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#tabs .tab').forEach(b => b.classList.remove('on'));
+    btn.classList.add('on');
+    const src = btn.dataset.img;
+    shot.style.opacity = '0';
+    setTimeout(() => {
+      shot.src = src;
+      shot.alt = btn.textContent;
+      cap.textContent = btn.dataset.cap;
+      winTitle.textContent = titles[src] || 'OmniView';
+      shot.style.transition = 'opacity .3s';
+      shot.style.opacity = '1';
+    }, 120);
+  });
+});
+
+// 滚动出现
+const io = new IntersectionObserver(entries => {
+  entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
+}, {threshold: 0.12});
+document.querySelectorAll('.reveal').forEach(el => io.observe(el));
+</script>
+<!-- Cloudflare Web Analytics -->
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"9b53cad0095b46e289840c5963dbe399"}'></script>
+</body>
+</html>

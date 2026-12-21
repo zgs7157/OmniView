@@ -4,6 +4,8 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2064bit-4a9eff.svg)](#)
 
 一个**直接解析、不经过 Office 转换**的本地查看器 + 轻量编辑器，外加一个能一键出成稿的模板库。
+
+官网：https://omniview-9n8.pages.dev/（Cloudflare Pages，源码见 `site/`）
 PDF / XLSX·CSV / DOCX / PPTX / 图片 / 代码·文本 六类文件在同一个窗口里打开，能新建空白文件或从模板生成，
 演示文稿、表格、文档都能就地改、就地存。
 
