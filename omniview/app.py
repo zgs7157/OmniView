@@ -185,6 +185,9 @@ class MainWindow(QMainWindow):
         act("＋", lambda: self._do("zoom_in"), "放大 (Ctrl+=)", "Ctrl+=")
         act("适应宽度", lambda: self._do("fit_width"), "适应宽度 (Ctrl+1)", "Ctrl+1")
         act("100%", lambda: self._do("zoom_reset"), "实际大小 (Ctrl+0)", "Ctrl+0")
+        self.act_show = act("放映", lambda: self._start_slideshow(False),
+                            "全屏放映：本按钮 / Shift+F5 从当前页开始，F5 从头开始")
+        self.act_show.setVisible(False)
         tb.addSeparator()
         self.search = QLineEdit()
         self.search.setPlaceholderText("搜索…")
@@ -217,6 +220,12 @@ class MainWindow(QMainWindow):
         a.setShortcut(QKeySequence("Ctrl+F"))
         a.triggered.connect(lambda: self.search.setFocus())
         self.addAction(a)
+        for seq, fs in (("F5", True), ("Shift+F5", False)):
+            a = QAction(self)
+            a.setShortcut(QKeySequence(seq))
+            a.triggered.connect(lambda _=False, fs=fs: self._start_slideshow(fs))
+            self.addAction(a)
+        self._show_win = None
 
     def _build_editbar(self):
         """编辑条：只在可编辑（演示文稿）时出现。"""
@@ -261,6 +270,7 @@ class MainWindow(QMainWindow):
         btn("删除页", lambda: self._do("delete_slide"), "删除当前页")
         btn("↑", lambda: self._do_k("move_slide", -1), "上移当前页", width=28)
         btn("↓", lambda: self._do_k("move_slide", 1), "下移当前页", width=28)
+        btn("▶ 放映", lambda: self._start_slideshow(False), "从当前页开始全屏放映 (Shift+F5)")
         eb.addSeparator()
 
         lab("字号")
@@ -960,6 +970,8 @@ class MainWindow(QMainWindow):
             self.page_box.setText("")
             self.page_total.setText("/ 0")
             self.search.clear()
+            if hasattr(self, "act_show"):
+                self.act_show.setVisible(False)
             return
         self._on_page_changed(v.current_page(), v.page_count())
         editable = bool(getattr(v, "can_edit", False)) and v.__class__.__name__ == "SlideView"
@@ -987,6 +999,9 @@ class MainWindow(QMainWindow):
         self.page_box.setEnabled(has_pages)
         self.act_prev.setEnabled(has_pages)
         self.act_next.setEnabled(has_pages)
+        if hasattr(self, "act_show"):
+            self.act_show.setVisible(
+                has_pages and v.__class__.__name__ == "SlideView")
 
     def _on_page_changed(self, page: int, total: int):
         self.page_box.setText(str(page) if total else "")
@@ -999,6 +1014,37 @@ class MainWindow(QMainWindow):
         v = self._viewer()
         if v is not None:
             getattr(v, name, lambda: None)()
+
+    def _start_slideshow(self, from_start: bool = True):
+        if self._show_win is not None:
+            try:
+                if self._show_win.isVisible():
+                    self._show_win.raise_()
+                    self._show_win.activateWindow()
+                    return
+            except RuntimeError:
+                self._show_win = None
+        v = self._viewer()
+        if v is None or v.__class__.__name__ != "SlideView" or not v.canvas.slides:
+            return
+        try:
+            v.canvas._commit_editor()
+        except Exception:
+            pass
+        start_idx = 0 if from_start else v.canvas.idx
+        from .slideshow import SlideshowWindow
+        win = SlideshowWindow(v.canvas.prs, v.canvas.slides, start_idx)
+        win.closed.connect(lambda idx, view=v: self._on_show_closed(idx, view))
+        self._show_win = win
+        win.start()
+
+    def _on_show_closed(self, idx: int, view):
+        self._show_win = None
+        try:
+            if view.canvas.slides:
+                view.goto_page(idx + 1)
+        except Exception:
+            pass
 
     def _nav(self, d: int):
         v = self._viewer()
