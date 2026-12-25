@@ -901,6 +901,55 @@ class DocView(QWidget):
     def status_text(self):
         return "正在编辑（段落文本）" if self._editing else ("HTML 分段渲染" if self._blocks else "")
 
+    # ---------- Word 原生批注 ----------
+    def is_commentable(self) -> bool:
+        return self.path.lower().endswith((".docx", ".docm"))
+
+    def _guard_unsaved(self):
+        if self._editing and self.modified_flag:
+            raise RuntimeError("有未保存的正文修改，请先 Ctrl+S 保存或点「完成」退出编辑模式，再操作批注")
+
+    def comment_list(self):
+        if not self.is_commentable():
+            return []
+        from .comments import docx_list
+        return docx_list(self.path)
+
+    def comment_paragraphs(self):
+        from .comments import docx_paragraphs
+        return docx_paragraphs(self.path)
+
+    def comment_add(self, para_idx: int, text: str):
+        self._guard_unsaved()
+        from .comments import docx_add
+        cid = docx_add(self.path, para_idx, text)
+        self.open(self.path)
+        return cid
+
+    def comment_edit(self, cid: str, text: str):
+        self._guard_unsaved()
+        from .comments import docx_edit
+        docx_edit(self.path, cid, text)
+        self.open(self.path)
+
+    def comment_delete(self, cid: str):
+        self._guard_unsaved()
+        from .comments import docx_delete
+        docx_delete(self.path, cid)
+        self.open(self.path)
+
+    def jump_comment(self, key: str):
+        items = self.comment_list()
+        it = next((x for x in items if str(x["key"]) == str(key)), None)
+        if not it:
+            return
+        snip = (it.get("anchor") or "").strip()[:24]
+        if snip:
+            self.edit.moveCursor(QTextCursor.Start)
+            self.edit.find(snip)
+            self.edit.setFocus()
+
+
     # ---------- 编辑（段落文本模式） ----------
     def toggle_edit(self) -> bool:
         if self._editing:

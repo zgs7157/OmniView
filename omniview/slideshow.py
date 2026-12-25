@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QKeyEvent, QPainter, QPaintEvent
+from PySide6.QtGui import QColor, QFont, QImage, QKeyEvent, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QPushButton, QWidget)
 
 from .pptx_render import render_slide
@@ -73,6 +73,8 @@ class SlideshowWindow(QWidget):
         hl.addWidget(self.lbl_pos)
         b("下一页", self.next_slide, tip="下一页 (→ / 空格 / PageDown)")
         self.btn_auto = b("自动播放", self._toggle_auto, checkable=True, tip="每 4 秒自动翻页 (A 开关，[ / ] 调速)")
+        self.btn_pen = b("画笔", self._toggle_pen, checkable=True, tip="墨迹批注：在幻灯片上圈画 (P 开关，C 清除本页墨迹)")
+        b("清墨迹", lambda: self._clear_ink(), tip="清除当前页墨迹批注 (C)")
         b("黑屏", lambda: self._toggle_blank("black"), tip="按 B 黑屏 / 恢复")
         b("白屏", lambda: self._toggle_blank("white"), tip="按 W 白屏 / 恢复")
         tip = QLabel("空格 下一页 · Esc 退出")
@@ -95,7 +97,10 @@ class SlideshowWindow(QWidget):
         self.setMouseTracking(True)
         self.hud.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
-        self._tip = "按 Esc 退出放映 · ←/→ 或空格翻页 · B 黑屏 · A 自动播放"
+        self._tip = "按 Esc 退出放映 · ←/→ 或空格翻页 · P 画笔批注 · B 黑屏 · A 自动播放"
+        self._pen_on = False
+        self._drawing = False
+        self._strokes: dict[int, list[list[tuple[float, float]]]] = {}
         self._tip_until = time.monotonic() + 4.5
 
     # ---------- 显示与绘制 ----------
@@ -169,6 +174,25 @@ class SlideshowWindow(QWidget):
                        Qt.AlignCenter, self._tip)
         p.end()
 
+        # 画笔墨迹（归一化到幻灯片区域，缩放不变形）
+        r = self._target_rect()
+        from PySide6.QtGui import QPainterPath
+        p.save()
+        pen = QPen(QColor(239, 68, 68, 225), 4.0)
+        pen.setCapStyle(Qt.RoundCap)
+        pen.setJoinStyle(Qt.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        for st in self._strokes.get(self.idx, []):
+            if not st:
+                continue
+            path = QPainterPath()
+            path.moveTo(r.x() + st[0][0] * r.width(), r.y() + st[0][1] * r.height())
+            for nx, ny in st[1:]:
+                path.lineTo(r.x() + nx * r.width(), r.y() + ny * r.height())
+            p.drawPath(path)
+        p.restore()
+
         # 控制条位置固定在底部居中
         self.hud.adjustSize()
         hx = (self.width() - self.hud.width()) // 2
@@ -236,6 +260,31 @@ class SlideshowWindow(QWidget):
         self.update()
         self._poke()
 
+    def _norm_pos(self, pos) -> tuple[float, float]:
+        r = self._target_rect()
+        if r.width() <= 0 or r.height() <= 0:
+            return 0.0, 0.0
+        nx = max(0.0, min(1.0, (pos.x() - r.x()) / r.width()))
+        ny = max(0.0, min(1.0, (pos.y() - r.y()) / r.height()))
+        return nx, ny
+
+    def _toggle_pen(self, on: bool):
+        self._pen_on = on
+        self._drawing = False
+        if hasattr(self, "btn_pen") and self.btn_pen.isChecked() != on:
+            self.btn_pen.setChecked(on)
+        if on:
+            self._tip = "画笔模式：按住左键圈画 · C 清除本页墨迹 · Esc 或再按 P 退出画笔"
+        else:
+            self._tip = "翻页模式：单击左键或 → 翻下一页"
+        self._tip_until = time.monotonic() + 3.0
+        self._poke()
+
+    def _clear_ink(self):
+        self._strokes.pop(self.idx, None)
+        self.update()
+        self._poke()
+
     def _toggle_blank(self, mode: str):
         self._blank = None if self._blank == mode else mode
         self.update()
@@ -277,7 +326,10 @@ class SlideshowWindow(QWidget):
     def keyPressEvent(self, ev: QKeyEvent):
         k = ev.key()
         if k == Qt.Key_Escape:
-            self._finish()
+            if self._pen_on:
+                self._toggle_pen(False)
+            else:
+                self._finish()
             return
         if k in (Qt.Key_Return, Qt.Key_Enter) and self._numbuf:
             self._num_timer.stop()
@@ -297,6 +349,12 @@ class SlideshowWindow(QWidget):
             return
         if k == Qt.Key_F5:
             self._show_idx(0)
+            return
+        if k == Qt.Key_P:
+            self._toggle_pen(not self._pen_on)
+            return
+        if k == Qt.Key_C:
+            self._clear_ink()
             return
         if k == Qt.Key_B:
             self._toggle_blank("black")
@@ -325,6 +383,13 @@ class SlideshowWindow(QWidget):
         super().keyPressEvent(ev)
 
     def mousePressEvent(self, ev):
+        if self._pen_on and ev.button() == Qt.LeftButton:
+            self._poke()
+            self._drawing = True
+            self._cur_stroke = [self._norm_pos(ev.position())]
+            self._strokes.setdefault(self.idx, []).append(self._cur_stroke)
+            self.update()
+            return
         if ev.button() == Qt.LeftButton:
             self._poke()
             self.next_slide()
@@ -348,7 +413,17 @@ class SlideshowWindow(QWidget):
             self.prev_slide()
         self._poke()
 
+    def mouseReleaseEvent(self, ev):
+        if self._drawing:
+            self._drawing = False
+            self._cur_stroke = None
+            self.update()
+        super().mouseReleaseEvent(ev)
+
     def mouseMoveEvent(self, ev):
+        if self._pen_on and self._drawing and self._cur_stroke is not None:
+            self._cur_stroke.append(self._norm_pos(ev.position()))
+            self.update()
         self._poke()
         super().mouseMoveEvent(ev)
 

@@ -2,7 +2,7 @@
 ; 安装过程中可选择：不安装编程语言（直接跳过），或自选要安装的语法着色语言（可全选/只选几个）
 ; 以及可选的编程语言运行环境（Python / Node.js / JDK / Go，联网安装）。
 
-#define MyVersion "1.4.5"
+#define MyVersion "1.4.6"
 #define MyRoot ".."
 
 [Setup]

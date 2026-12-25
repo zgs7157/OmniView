@@ -113,6 +113,7 @@ class MainWindow(QMainWindow):
         self._build_sheetbar()
         self._build_codebar()
         self._build_status()
+        self._build_note_dock()
         self._mem_timer = QTimer(self)
         self._mem_timer.setInterval(1000)
         self._mem_timer.timeout.connect(self._update_mem)
@@ -188,6 +189,11 @@ class MainWindow(QMainWindow):
         self.act_show = act("放映", lambda: self._start_slideshow(False),
                             "全屏放映：本按钮 / Shift+F5 从当前页开始，F5 从头开始")
         self.act_show.setVisible(False)
+        self.act_note = QAction("批注", self)
+        self.act_note.setToolTip("PDF / Word 原生批注：新增、编辑、删除、定位（自动写回文件）")
+        self.act_note.setVisible(False)
+        self.act_note.triggered.connect(self._toggle_note_panel)
+        tb.addAction(self.act_note)
         tb.addSeparator()
         self.search = QLineEdit()
         self.search.setPlaceholderText("搜索…")
@@ -859,6 +865,196 @@ class MainWindow(QMainWindow):
         self.code_wrap.setChecked(bool(getattr(v, "_wrap_pref", False)))
         self.code_wrap.blockSignals(False)
 
+    # ---------- 批注面板 ----------
+    def _note_target(self):
+        v = self._viewer()
+        if v is None or not hasattr(v, "comment_list"):
+            return None
+        ok = (v.__class__.__name__ == "PdfView") or (
+            hasattr(v, "is_commentable") and v.is_commentable())
+        return v if ok else None
+
+    def _build_note_dock(self):
+        from PySide6.QtWidgets import QDockWidget, QListWidget
+        self.note_dock = QDockWidget("批注", self)
+        self.note_dock.setAllowedAreas(Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
+        self.note_dock.setFeatures(QDockWidget.DockWidgetClosable | QDockWidget.DockWidgetMovable)
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(6)
+        row = QHBoxLayout()
+        for label, fn, tip in (("＋ 添加", self._note_add, "新增批注"),
+                               ("编辑", self._note_edit, "修改选中批注的内容"),
+                               ("删除", self._note_delete, "删除选中批注")):
+            b = QPushButton(label)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        lay.addLayout(row)
+        self.note_list = QListWidget()
+        self.note_list.itemDoubleClicked.connect(lambda _it: self._note_jump())
+        lay.addWidget(self.note_list, 1)
+        tip = QLabel("双击批注跳转到正文位置\nPDF / Word 批注实时写回原文件")
+        tip.setStyleSheet("color:#8b95a7;font-size:11px;")
+        lay.addWidget(tip)
+        self.note_dock.setWidget(w)
+        self.note_dock.hide()
+        self.addDockWidget(Qt.RightDockWidgetArea, self.note_dock)
+
+    def _toggle_note_panel(self):
+        v = self._note_target()
+        if v is None:
+            return
+        if self.note_dock.isVisible():
+            self.note_dock.hide()
+        else:
+            self.note_dock.show()
+            self._refresh_notes()
+
+    def _refresh_notes(self):
+        v = self._note_target()
+        self.note_list.clear()
+        if v is None:
+            return
+        try:
+            items = v.comment_list()
+        except Exception as e:
+            self.st_info.setText(f"读取批注失败：{e}")
+            return
+        from PySide6.QtCore import Qt as _Qt
+        from PySide6.QtWidgets import QListWidgetItem
+        for it in items:
+            if it["kind"] == "pdf":
+                head = f"第 {it['page']} 页 · {it['author']}"
+            else:
+                head = f"段落：{(it.get('anchor') or '')[:26] or '（未定位段落）'}"
+            body = (it.get("content") or "").strip().replace("\n", " ")
+            w = QListWidgetItem(f"{head}\n{body[:80] or '（空批注）'}")
+            w.setData(_Qt.UserRole, it)
+            self.note_list.addItem(w)
+        self.note_dock.setWindowTitle(f"批注（{len(items)} 条）")
+        if not items:
+            self.st_info.setText("暂无批注，点「＋ 添加」新增一条吧")
+
+    def _note_add(self):
+        v = self._note_target()
+        if v is None:
+            return
+        if v.__class__.__name__ == "PdfView":
+            from PySide6.QtWidgets import QInputDialog
+            text, ok = QInputDialog.getMultiLineText(self, "新建 PDF 批注", "批注内容（确定后在页面上点击放置位置）：")
+            if not ok or not text.strip():
+                return
+            self.note_dock.show()
+            self._note_pending_text = text.strip()
+            cv = v.canvas
+            if getattr(self, "_note_bound_cv", None) is not cv:
+                cv.notePlaced.connect(self._on_pdf_note_placed)
+                self._note_bound_cv = cv
+            cv.placing_note = True
+            cv.setCursor(Qt.CrossCursor)
+            self.st_info.setText("请点击 PDF 页面放置批注（Esc 取消放置）")
+        else:
+            self._docx_add_dialog(v)
+
+    def _on_pdf_note_placed(self, page_idx, x_pt, y_pt):
+        v = self._note_target()
+        if v is None:
+            return
+        try:
+            v.add_comment_at(page_idx, x_pt, y_pt, self._note_pending_text)
+            self._refresh_notes()
+            self.st_info.setText(f"已在第 {page_idx + 1} 页写入 PDF 批注并保存")
+        except Exception as e:
+            QMessageBox.warning(self, "批注失败", str(e))
+
+    def _docx_add_dialog(self, v):
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit
+        paras = v.comment_paragraphs()
+        if not paras:
+            QMessageBox.information(self, "无法批注", "文档里没有可锚定的非空段落。")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("新建 Word 批注")
+        dlg.resize(480, 320)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel("批注锚定段落（批注会挂在该段文字上）："))
+        cb = QComboBox()
+        for idx, preview in paras:
+            cb.addItem(f"第 {idx + 1} 段：{preview}", idx)
+        lay.addWidget(cb)
+        lay.addWidget(QLabel("批注内容："))
+        te = QPlainTextEdit()
+        lay.addWidget(te, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+        if dlg.exec() == QDialog.Accepted and te.toPlainText().strip():
+            try:
+                v.comment_add(cb.currentData(), te.toPlainText().strip())
+                self._refresh_notes()
+                self.st_info.setText("Word 批注已写入文档")
+            except Exception as e:
+                QMessageBox.warning(self, "批注失败", str(e))
+
+    def _selected_note(self):
+        it = self.note_list.currentItem()
+        return it.data(Qt.UserRole) if it is not None else None
+
+    def _note_edit(self):
+        v = self._note_target()
+        data = self._selected_note()
+        if v is None or not data:
+            self.st_info.setText("请先选中一条批注再点「编辑」")
+            return
+        from PySide6.QtWidgets import QInputDialog
+        text, ok = QInputDialog.getMultiLineText(self, "编辑批注", "批注内容：", text=data.get("content", ""))
+        if not ok or not text.strip():
+            return
+        try:
+            if data["kind"] == "pdf":
+                v.edit_comment(data["key"], text.strip())
+            else:
+                v.comment_edit(data["cid"], text.strip())
+            self._refresh_notes()
+            self.st_info.setText("批注已更新并保存")
+        except Exception as e:
+            QMessageBox.warning(self, "修改失败", str(e))
+
+    def _note_delete(self):
+        v = self._note_target()
+        data = self._selected_note()
+        if v is None or not data:
+            self.st_info.setText("请先选中一条批注再点「删除」")
+            return
+        if QMessageBox.question(self, "删除批注", "确定删除这条批注吗？") != QMessageBox.Yes:
+            return
+        try:
+            if data["kind"] == "pdf":
+                v.delete_comment(data["key"])
+            else:
+                v.comment_delete(data["cid"])
+            self._refresh_notes()
+            self.st_info.setText("批注已删除")
+        except Exception as e:
+            QMessageBox.warning(self, "删除失败", str(e))
+
+    def _note_jump(self):
+        v = self._note_target()
+        data = self._selected_note()
+        if v is None or not data:
+            return
+        try:
+            if data["kind"] == "pdf":
+                v.jump_comment(data["page"], data["rect"])
+                self.st_info.setText(f"已定位到第 {data['page']} 页批注")
+            else:
+                v.jump_comment(data["key"])
+        except Exception as e:
+            self.st_info.setText(f"定位失败：{e}")
+
     def _build_status(self):
         sb = self.statusBar()
         self.st_info = QLabel("就绪")
@@ -972,6 +1168,8 @@ class MainWindow(QMainWindow):
             self.search.clear()
             if hasattr(self, "act_show"):
                 self.act_show.setVisible(False)
+            if hasattr(self, "act_note"):
+                self.act_note.setVisible(False)
             return
         self._on_page_changed(v.current_page(), v.page_count())
         editable = bool(getattr(v, "can_edit", False)) and v.__class__.__name__ == "SlideView"
@@ -1002,6 +1200,12 @@ class MainWindow(QMainWindow):
         if hasattr(self, "act_show"):
             self.act_show.setVisible(
                 has_pages and v.__class__.__name__ == "SlideView")
+        note_ok = hasattr(v, "comment_list") and (
+            v.__class__.__name__ == "PdfView" or
+            (hasattr(v, "is_commentable") and v.is_commentable()))
+        self.act_note.setVisible(bool(note_ok))
+        if not note_ok and getattr(self, "note_dock", None) is not None:
+            self.note_dock.hide()
 
     def _on_page_changed(self, page: int, total: int):
         self.page_box.setText(str(page) if total else "")
