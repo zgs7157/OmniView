@@ -29,9 +29,11 @@ t = TextView()
 t.open(p_py)
 assert t._lang == "python", t._lang
 assert t.edit.toPlainText() == src_py
-assert t.edit.isReadOnly()
+assert not t.edit.isReadOnly()  # 打开即可编辑
 
-# 编辑开关
+# 编辑开关：可来回切换只读/编辑
+assert t.toggle_edit() is False
+assert t.edit.isReadOnly()
 assert t.toggle_edit() is True
 assert not t.edit.isReadOnly()
 
@@ -98,7 +100,8 @@ t2 = TextView()
 t2.open(p_gb)
 assert t2._encoding.upper().replace("-", "") in ("GB18030", "GBK"), t2._encoding
 assert t2._newline == "\r\n"
-assert t2.toggle_edit()
+if not t2.editing:
+    assert t2.toggle_edit()
 c = t2.edit.textCursor()
 c.movePosition(c.MoveOperation.End)
 c.insertText("第三行")
@@ -134,6 +137,9 @@ app.processEvents()
 v = w._viewer()
 assert getattr(v, "edit_kind", "") == "text"
 assert w.codebar.isVisible() and not w.sheetbar.isVisible() and not w.editbar.isVisible()
+w.act_edit.trigger()
+app.processEvents()
+assert not v.editing
 w.act_edit.trigger()
 app.processEvents()
 assert v.editing, "toggle_edit failed"

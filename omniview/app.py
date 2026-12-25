@@ -114,6 +114,7 @@ class MainWindow(QMainWindow):
         self._build_codebar()
         self._build_status()
         self._build_note_dock()
+        self._build_term_dock()
         self._mem_timer = QTimer(self)
         self._mem_timer.setInterval(1000)
         self._mem_timer.timeout.connect(self._update_mem)
@@ -194,6 +195,13 @@ class MainWindow(QMainWindow):
         self.act_note.setVisible(False)
         self.act_note.triggered.connect(self._toggle_note_panel)
         tb.addAction(self.act_note)
+        self.act_run = QAction("▶ 编译运行", self)
+        self.act_run.setToolTip("保存并编译运行当前代码，输出显示在下方内置终端 (F9)。支持 C/C++、Python、JS、Go")
+        self.act_run.setShortcut("F9")
+        self.act_run.setShortcutContext(Qt.WindowShortcut)
+        self.act_run.setVisible(False)
+        self.act_run.triggered.connect(self._run_current_code)
+        tb.addAction(self.act_run)
         tb.addSeparator()
         self.search = QLineEdit()
         self.search.setPlaceholderText("搜索…")
@@ -752,6 +760,9 @@ class MainWindow(QMainWindow):
             cb.addWidget(l)
             return l
 
+        self.btn_run_code = btn("▶ 编译运行", self._run_current_code,
+                                "保存并编译运行当前代码 (F9)，结果实时显示在下方终端")
+        cb.addSeparator()
         self.code_lang = lab("语言 —")
         self.code_enc = lab("UTF-8")
         cb.addSeparator()
@@ -864,6 +875,66 @@ class MainWindow(QMainWindow):
         self.code_wrap.blockSignals(True)
         self.code_wrap.setChecked(bool(getattr(v, "_wrap_pref", False)))
         self.code_wrap.blockSignals(False)
+
+    # ---------- 内置终端与编译运行 ----------
+    def _build_term_dock(self):
+        from PySide6.QtWidgets import QDockWidget
+        from .runner import TerminalPanel
+        self.term_panel = TerminalPanel()
+        self.term_dock = QDockWidget("终端", self)
+        self.term_dock.setAllowedAreas(Qt.BottomDockWidgetArea | Qt.TopDockWidgetArea)
+        self.term_dock.setFeatures(QDockWidget.DockWidgetClosable | QDockWidget.DockWidgetMovable)
+        self.term_dock.setWidget(self.term_panel)
+        self.term_dock.hide()
+        self.addDockWidget(Qt.BottomDockWidgetArea, self.term_dock)
+        self.term_panel.btn_hide.clicked.connect(self.term_dock.hide)
+        self._mingw_inst = None
+
+    def _run_current_code(self):
+        v = self._viewer()
+        if v is None or getattr(v, "edit_kind", "") != "text":
+            self.st_info.setText("请先打开代码文件（如 .cpp / .c / .py）再点编译运行")
+            return
+        self.term_dock.show()
+        self.term_panel.show()
+        try:
+            res = self.term_panel.run_code(v)
+        except Exception as e:
+            self.term_panel.write("保存或启动失败：" + str(e))
+            return
+        if res == "no_compiler":
+            ans = QMessageBox.question(
+                self, "缺少 C++ 编译器",
+                "当前电脑没有找到 g++ / clang++ 编译器。\n\n"
+                "要现在自动下载并安装内置 C++ 编译工具链吗（zig c++，带完整 clang）？\n"
+                "· 安装位置：D:\\APP\\ziglang_env\n"
+                "· 走国内清华镜像下载约 102 MB，纯解压、无需管理员权限、不创建快捷方式\n"
+                "· 安装完成后会自动继续编译运行你当前这份代码")
+            if ans == QMessageBox.Yes:
+                self._install_mingw_then_run()
+        elif res == "ok":
+            self.st_info.setText("代码已自动保存，正在编译运行（输出见下方终端）")
+
+    def _install_mingw_then_run(self):
+        if self._mingw_inst is not None and self._mingw_inst.isRunning():
+            self.term_panel.write("C++ 工具链已在后台安装中，请稍候…")
+            return
+        from .runner import CppCompilerInstaller
+        self.term_panel.write("正在准备安装 C++ 编译工具链（任务在后台执行，界面不会卡住）…")
+        th = CppCompilerInstaller(self)
+        th.log.connect(self.term_panel.write)
+        th.done.connect(self._on_mingw_installed)
+        self._mingw_inst = th
+        th.start()
+
+    def _on_mingw_installed(self, ok: bool, msg: str):
+        if ok:
+            self.term_panel.write("g++ 已就绪，开始重新编译当前文件…")
+            v = self._viewer()
+            if v is not None and getattr(v, "edit_kind", "") == "text":
+                self.term_panel.run_code(v)
+        else:
+            QMessageBox.warning(self, "MinGW 安装失败", msg)
 
     # ---------- 批注面板 ----------
     def _note_target(self):
@@ -1170,6 +1241,8 @@ class MainWindow(QMainWindow):
                 self.act_show.setVisible(False)
             if hasattr(self, "act_note"):
                 self.act_note.setVisible(False)
+            if hasattr(self, "act_run"):
+                self.act_run.setVisible(False)
             return
         self._on_page_changed(v.current_page(), v.page_count())
         editable = bool(getattr(v, "can_edit", False)) and v.__class__.__name__ == "SlideView"
@@ -1183,6 +1256,11 @@ class MainWindow(QMainWindow):
         self.codebar.setVisible(is_text)
         if is_text:
             self._code_sync()
+        run_ok = bool(is_text and os.path.splitext(getattr(v, "path", "") or "")[1].lower()
+                      in (".c", ".cpp", ".cc", ".cxx", ".c++", ".py", ".js", ".go"))
+        self.act_run.setVisible(run_ok)
+        if not is_text and getattr(self, "term_dock", None) is not None and not self.term_panel.is_running():
+            self.term_dock.hide()
         if editable:
             self._sync_fmt()
         else:

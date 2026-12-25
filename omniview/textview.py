@@ -781,6 +781,9 @@ class TextView(QWidget):
             self._install_highlighter(self._lang)
         self._loading = False
         self.modified_flag = False
+        # 代码/文本文件（不超过 4 MB 限制）打开即进入可编辑状态，点进去就能打字
+        self._editing = not self._truncated
+        self.edit.setReadOnly(self._truncated)
         dt = (time.perf_counter() - t0) * 1000
         self.renderCost.emit(dt)
         lines = self.edit.blockCount()
